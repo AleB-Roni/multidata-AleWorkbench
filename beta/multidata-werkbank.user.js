@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         MultiData Werkbank (Beta)
 // @namespace    https://github.com/lukasebner1998-ship-it/multidata-werkbank
-// @version      1.8.0.25
+// @version      1.8.0.26
 // @description  Ticket-Werkbank für MultiData: Suche, Tickets & Kommentare bearbeiten, Zeiten buchen, Mails senden, Anhänge, Ticket anlegen, QuickClose
 // @author       Lukas Ebner
 // @match        https://csp.synaforce.com/mdweb/*
@@ -987,17 +987,23 @@
     h.snap = snap; h.seen = now; h.ch = h.ch.slice(0, 150);
     histSave(t.SID, h);
   }
-  async function createTicket({ adrRowId, title, html, suppressNotify, priority = null, status = null }) {
+  // userId: undefined = Standard (ich), null = kein Bearbeiter (Ticket bleibt in der Queue), sonst Benutzer-ID; errqId: Queue (leer = Standard)
+  async function createTicket({ adrRowId, title, html, suppressNotify, priority = null, status = null, userId, errqId = null }) {
     const d = await api('data/InitNewRow/DLG_TICKET_CREATE', { tableName: 'DLG_TICKET_CREATE', values: { MEMO_BATCH: 'true' }, copy: false });
     const r = await exec('DLG_TICKET_CREATE', 'Cmd.CreateTicket', 'Md_WebUser.CreateTicket', {
       adrRowId, title, theNotiz: html, priority: priority ?? d.PRIORITY ?? 3, status: status ?? d.STATUS ?? 'N', errId: d.ERR_ID ?? 'REQUEST',
-      errqId: d.ERRQ_ID ?? 1, userId: d.BEARBEITER_USER_ID, abtId: null, termin: null, vDate: null,
+      errqId: errqId ?? d.ERRQ_ID ?? 1, userId: userId === undefined ? d.BEARBEITER_USER_ID : userId, abtId: null, termin: null, vDate: null,
       supNotify: !!suppressNotify, noSla: false, ticketIdExt: null, prjId: null, Mt_Document: null,
     });
     const rowId = JSON.parse(r.selectInfos || '[]')[0]?.rowIds?.[0];
     if (!rowId) throw new Error('Ticket angelegt, aber keine ID erhalten.');
-    const t = await ticketByRowId(rowId);
-    log('Ticket angelegt', `#${t.SID} ${title}`);
+    let t = await ticketByRowId(rowId);
+    // Hat MultiData Bearbeiter/Queue anders gesetzt als gewünscht (z. B. Ersteller als Bearbeiter), gleich korrigieren
+    const fix = {};
+    if (userId !== undefined && (t.BEARBEITER_USER_ID || null) !== (userId || null)) fix.BEARBEITER_USER_ID = userId || null;
+    if (errqId != null && String(t.ERRQ_ID ?? '') !== String(errqId)) fix.ERRQ_ID = Number(errqId);
+    if (Object.keys(fix).length) { await updateRow('MDERRDA', t, fix, TICKET_DETAIL_COLS); t = await ticketByRowId(rowId); }
+    log('Ticket angelegt', `#${t.SID} ${title}${t.BEARBEITER_USER_ID ? '' : ' (ohne Bearbeiter)'}`);
     ticketsChanged(t.SID);
     return t;
   }
@@ -1968,6 +1974,11 @@
         <div class="msg" data-ref="nFirm"></div>
         <label class="l lmic" data-ref="nTitleL">Betreff *</label><input type="text" data-ref="nTitle" spellcheck="true" lang="de">
         <label class="l lmic" data-ref="nDescL">Beschreibung</label><textarea data-ref="nDesc" spellcheck="true" lang="de"></textarea>
+        <div class="row">
+          <div class="c s" style="flex-basis:300px"><label class="l">Bearbeiter</label><select data-ref="nUser">
+            <option value="__ME__">👤 Ich</option><option value="__NONE__">∅ Kein Bearbeiter – landet in der Queue</option></select></div>
+          <div class="c s" style="flex-basis:240px"><label class="l">Queue</label><select data-ref="nQueue"><option value="">Standard (wie MultiData)</option></select></div>
+        </div>
         <label class="chk"><input type="checkbox" data-ref="nNoNotify"> Keine Benachrichtigungen (dann gehen zu diesem Ticket keine Mails raus)</label>
         <label class="chk"><input type="checkbox" data-ref="nWithTime"> Direkt Zeit buchen</label>
         <div data-ref="nTimeBox" style="display:none"></div>
@@ -2377,7 +2388,7 @@
     ui.tab = tab;
     panel.querySelectorAll('.hdr .tab, section').forEach(x => x.classList.toggle('active', x.dataset.tab === tab));
     if (tab === 'log') renderLog();
-    if (tab === 'new') { renderRecent(); restoreNewDraft(); }
+    if (tab === 'new') { renderRecent(); restoreNewDraft(); fillNewSelects(); }
     if (tab === 'inbox') renderInbox();
     if (tab === 'drafts') renderDrafts();
     if (tab === 'settings') renderSettings();
@@ -3600,10 +3611,12 @@
     }).catch(() => F.queue.appendChild(el('option', { value: t.ERRQ_ID ?? '', textContent: queueName() })))
       .finally(() => { F.queue.value = orig.queue; F.queue.dataset.ready = '1'; refreshDirty(); });
     // Bearbeiter und Firma: suchen, auswählen, mit „Speichern“ übernehmen
-    pickField(F.user, $('hUserRes', head), userSource([{ value: '__ME__', label: '👤 Mir zuweisen' }]), {
+    // Bearbeiter: suchen, „Mir zuweisen“ oder entfernen (Ticket geht zurück in die Queue)
+    pickField(F.user, $('hUserRes', head), userSource([{ value: '__ME__', label: '👤 Mir zuweisen' }, { value: NONE, label: '∅ Kein Bearbeiter – ohne, zurück in die Queue' }]), {
       label: () => newUser ? userLabel(newUser) : '',
-      onPick: async it => { newUser = it.value === '__ME__' ? await me() : it.value; setTimeout(refreshDirty, 0); },
+      onPick: async it => { newUser = it.value === '__ME__' ? await me() : it.value === NONE ? null : it.value; setTimeout(refreshDirty, 0); },
     });
+    F.user.placeholder = '∅ kein Bearbeiter – Name oder Kürzel …';
     const firmLabel = () => newFirm ? newFirm.MATCH : (t.MATCHCODE || String(t.KND_ID || ''));
     pickField(F.firm, $('hFirmRes', head), async () => {
       const q = F.firm.value.trim();
@@ -3667,7 +3680,7 @@
         if (!title) throw new Error('Betreff darf nicht leer sein.');
         if (title !== orig.title) ch.TITEL = title;
         if (F.status.value !== orig.status) ch.STATUS = F.status.value;
-        if (newUser && newUser !== orig.user) ch.BEARBEITER_USER_ID = newUser;
+        if ((newUser || null) !== orig.user) ch.BEARBEITER_USER_ID = newUser || null; // null = Bearbeiter entfernen
         if (F.prio.value && F.prio.value !== orig.prio) ch.PRIORITY = Number(F.prio.value);
         if (F.queue.dataset.ready && F.queue.value && F.queue.value !== orig.queue) {
           ch.ERRQ_ID = Number(F.queue.value);
@@ -5184,8 +5197,12 @@
       const title = $('nTitle').value.trim(); if (!title) throw new Error('Bitte einen Betreff eingeben.');
       const tv = $('nWithTime').checked ? newForm.read() : null;
       msg('nMsg', 'Lege Ticket an …');
-      const t = await createTicket({ adrRowId: ui.firm.ROW_ID, title, html: textToHtml($('nDesc').value), suppressNotify: $('nNoNotify').checked });
-      let out = `✔ Ticket #${t.SID} angelegt.`;
+      const uSel = $('nUser').value, qSel = $('nQueue').value;
+      store.set('mdqt.newDefaults', { user: uSel, queue: qSel });
+      const t = await createTicket({ adrRowId: ui.firm.ROW_ID, title, html: textToHtml($('nDesc').value), suppressNotify: $('nNoNotify').checked,
+        userId: uSel === '__ME__' ? undefined : uSel === '__NONE__' ? null : uSel, errqId: qSel || null });
+      const qName = t.ERRQ_ID != null ? ((QUEUES || []).find(q => String(q.id) === String(t.ERRQ_ID)) || {}).name : '';
+      let out = `✔ Ticket #${t.SID} angelegt – ${t.BEARBEITER_USER_ID ? 'Bearbeiter ' + userLabel(t.BEARBEITER_USER_ID) : 'ohne Bearbeiter'}${qName ? ', Queue ' + qName : ''}.`;
       drafts.del('new');
       if (tv) { await addComment(t, tv); out += `\n✔ ${tv.minutes} min gebucht${tv.billable ? ' (abrechenbar)' : ''}.`; newForm.reset(); }
       if ($('nClose').checked) { await quickClose(t); out += '\n✔ Per QuickClose geschlossen.'; }
@@ -5322,6 +5339,15 @@
   }
   // Entwurf „Neues Ticket“
   let newDraftTimer;
+  async function fillNewSelects() {
+    const def = store.get('mdqt.newDefaults', {}), us = $('nUser'), qs = $('nQueue');
+    try {
+      const [users, queues] = await Promise.all([loadUsers().catch(() => []), loadQueues().catch(() => [])]);
+      if (us.options.length <= 2) for (const u of users) us.appendChild(el('option', { value: u.id, textContent: `${u.name} (${u.id})` }));
+      if (qs.options.length <= 1) for (const q of queues) qs.appendChild(el('option', { value: String(q.id), textContent: q.name }));
+    } catch { /* Listen später */ }
+    if (!us.dataset.init) { us.dataset.init = '1'; us.value = [...us.options].some(o => o.value === def.user) ? def.user : '__ME__'; qs.value = [...qs.options].some(o => o.value === def.queue) ? def.queue : ''; }
+  }
   function saveNewDraft() {
     clearTimeout(newDraftTimer);
     newDraftTimer = setTimeout(() => {
