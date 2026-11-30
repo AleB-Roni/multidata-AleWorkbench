@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         MultiData Werkbank (Beta)
 // @namespace    https://github.com/lukasebner1998-ship-it/multidata-werkbank
-// @version      1.8.0.23
+// @version      1.8.0.24
 // @description  Ticket-Werkbank für MultiData: Suche, Tickets & Kommentare bearbeiten, Zeiten buchen, Mails senden, Anhänge, Ticket anlegen, QuickClose
 // @author       Lukas Ebner
 // @match        https://csp.synaforce.com/mdweb/*
@@ -1636,6 +1636,16 @@
   #mdqt-panel .nwi .nwid{color:var(--mq-accent-fg);font-variant-numeric:tabular-nums;white-space:nowrap}
   #mdqt-panel .nwi .nwm{display:flex;gap:8px;justify-content:space-between;font-size:12px;color:var(--mq-muted2);margin-top:2px}
   #mdqt-panel .nwi .nwm .nwc{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+  #mdqt-panel .dgrid.nwwide{grid-template-columns:minmax(0,1fr)}
+  #mdqt-panel .dgrid.nwwide .dside{order:-1;position:static;max-height:none}
+  #mdqt-panel .nwcols{display:grid;grid-template-columns:repeat(auto-fill,minmax(240px,1fr));gap:10px;align-items:start}
+  #mdqt-panel .nwcol{display:flex;flex-direction:column;gap:6px;padding:8px;border-radius:var(--mq-r);background:color-mix(in srgb,var(--qc) 7%,var(--mq-bg));border-top:3px solid var(--qc)}
+  #mdqt-panel .nwch{display:flex;align-items:center;gap:6px;font-weight:700;font-size:13px;padding:0 2px 2px}
+  #mdqt-panel .nwch .qn{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+  #mdqt-panel .qdot{width:9px;height:9px;border-radius:50%;background:var(--qc);flex:none}
+  #mdqt-panel .nwi.qc{border-left:4px solid var(--qc)}
+  #mdqt-panel .nwi.qc.fresh{box-shadow:none;border-color:var(--mq-amber);border-left-color:var(--qc)}
+  #mdqt-panel .qtag{font-size:11px;font-weight:600;padding:0 7px;border-radius:999px;color:var(--qc);background:color-mix(in srgb,var(--qc) 14%,transparent);margin-right:2px;white-space:nowrap}
   #mdqt-panel .nwi .nwb{display:flex;align-items:center;gap:4px;margin-top:5px;font-size:12px}
   #mdqt-panel .remm .chips{margin-top:2px}
   #mdqt-panel .remm label.l{margin-top:8px}
@@ -1830,6 +1840,8 @@
               <label class="l">Betreff enthält nicht <span class="hint">(ausblenden, mehrere mit ; trennen)</span></label>
               <input type="text" data-ref="nwNot" placeholder="z. B. Backup; Monitoring; Spam">
               <div class="row" style="align-items:flex-end;gap:6px">
+                <div class="c s" style="flex-basis:100%"><label class="l">Ansicht</label><select data-ref="nwView">
+                  <option value="list">Liste</option><option value="color">Liste, farbig nach Queue</option><option value="cols">Spalten je Queue (breit über der Liste)</option></select></div>
                 <div class="c s" style="flex-basis:110px"><label class="l">Prüfen alle</label><select data-ref="nwEvery"><option value="1">1 Min.</option><option value="2">2 Min.</option><option value="5">5 Min.</option><option value="10">10 Min.</option></select></div>
                 <label class="chk" style="margin:0 0 7px"><input type="checkbox" data-ref="nwPop"> Pop-up bei neuen</label>
               </div>
@@ -2081,6 +2093,7 @@
             <option value="reuse">Immer derselbe Chat (Copilot-Tab bleibt offen)</option><option value="new">Jedes Mal ein neuer Chat in einem neuen Tab</option>
             <option value="none">Nicht öffnen – nur kopieren (in einen offenen Chat einfügen)</option></select></div>
         </div>
+        <label class="chk" style="display:flex;margin-top:8px"><input type="checkbox" data-ref="stAiBar"> Leiste „✨ Copilot … Antwort einfügen“ unten anzeigen <span class="hint">(sonst nur ✨ → „📋 Antwort einfügen“)</span></label>
         <label class="chk" style="display:flex;margin-top:8px"><input type="checkbox" data-ref="stAiPrefill"> Text zusätzlich über die Adresse übergeben (falls Copilot ihn dann schon eingetragen hat)</label>
         <h4>Kurzbefehle (immer derselbe Chat oder ein eigener Agent)</h4>
         <div class="hint">Copilot lernt die Vorlagen einmal; danach kopiert die Werkbank nur noch den Kurzbefehl (z. B. <code>#K</code>) und den Text.<br>
@@ -3015,7 +3028,7 @@
   // prüft regelmäßig, markiert Ungesehenes (Zähler am Tab) und erlaubt „✋ Nehmen“ (Bearbeiter = ich).
   const DASH_KEY = 'mdqt.dash', NEW_KEY = 'mdqt.dashNew', SEEN_KEY = 'mdqt.dashSeen';
   const dashCfg = () => ({ users: [userItem('__ME__')], custs: [], queues: [], statuses: OPEN_STATUSES, group: false, ...store.get(DASH_KEY, {}) });
-  const newCfg = () => ({ users: [userItem(NONE)], custs: [], queues: [], statuses: ['N', 'NR'], every: 2, pop: true, notText: '', ...store.get(NEW_KEY, {}) });
+  const newCfg = () => ({ users: [userItem(NONE)], custs: [], queues: [], statuses: ['N', 'NR'], every: 2, pop: true, notText: '', view: 'list', ...store.get(NEW_KEY, {}) });
   const custSrc = async q => q && q.length >= 2 ? (await searchCustomersByTickets(q).catch(() => [])).map(c => { ui.custNames[c.id] = c.name; return { value: c.id, label: custLabel(c.id, c.name) }; }) : [];
   const queueSrc = async q => [...(!q || /^(o|oh|ohn|ohne)/.test(q) ? [{ value: NONE, label: '∅ ohne Queue' }] : []),
     ...(await loadQueues()).filter(x => !q || x.name.toLowerCase().includes(q)).map(x => ({ value: String(x.id), label: x.name }))];
@@ -3121,7 +3134,7 @@
   async function newLoad() {
     const seq = ++dash.newSeq;
     try {
-      const res = await searchTickets(filterOf(newCfg()), { take: 60 });
+      const res = await searchTickets(filterOf(newCfg()), { take: 60, cols: [...TICKET_COLS, 'ERRQ_ID'] }); // mit Queue für Farben/Spalten
       if (seq !== dash.newSeq) return;
       const rows = res.rows.sort((a, b) => b.SID - a.SID);
       // neu seit der letzten Prüfung → Pop-up (nicht beim ersten Laden)
@@ -3135,20 +3148,50 @@
     } catch (e) { if (seq === dash.newSeq) $('nwLast').textContent = '✖ ' + e.message; }
   }
   const seenSet = () => new Set(store.get(SEEN_KEY, []));
+  // Queue-Farben: feste Reihenfolge der Queue-Liste, ruhige Töne; „ohne Queue“ grau
+  const Q_COLORS = ['#0ea5e9', '#8b5cf6', '#f59e0b', '#10b981', '#ef4444', '#ec4899', '#6366f1', '#14b8a6', '#84cc16', '#f97316', '#06b6d4', '#a855f7'];
+  const queueInfo = id => {
+    const list = QUEUES || [], i = list.findIndex(q => String(q.id) === String(id));
+    return id == null || id === '' ? { name: 'ohne Queue', color: '#94a3b8', idx: 1e6 } : { name: i < 0 ? 'Queue ' + id : list[i].name, color: Q_COLORS[(i < 0 ? Number(id) || 0 : i) % Q_COLORS.length], idx: i < 0 ? 1e5 : i };
+  };
+  const nwView = () => newCfg().view || 'list';
+  $('nwView').value = nwView();
+  $('nwView').addEventListener('change', () => { newSave({ view: $('nwView').value }); loadQueues().catch(() => null).then(newRender); });
   function newRender() {
+    const view = nwView();
+    panel.querySelector('section[data-tab=dash] .dgrid').classList.toggle('nwwide', view === 'cols');
+    if (view !== 'list' && !QUEUES) loadQueues().then(() => newRender()).catch(() => null);
     const all = dash.newRows || [], rows = all.filter(r => !nwHidden(r)), hidden = all.length - rows.length, seen = seenSet();
     const box = $('nwList');
     box.innerHTML = '';
     $('nwCount').textContent = dash.newRows ? String(rows.length) : '–';
     $('nwLast').textContent = dash.newAt ? `geprüft ${new Date(dash.newAt).toLocaleTimeString('de-DE').slice(0, 5)} · alle ${newCfg().every} Min.${hidden ? ` · ${hidden} ausgeblendet` : ''}` : '';
+    // Spalten je Queue: eine Spalte pro Queue (Reihenfolge wie in MultiData), sonst eine Liste
+    let target = box;
+    const cols = view === 'cols' ? el('div', { className: 'nwcols' }) : null;
+    const colOf = {};
+    if (cols) {
+      box.appendChild(cols);
+      const ids = [...new Set(rows.map(r => r.ERRQ_ID ?? ''))].sort((a, b) => queueInfo(a).idx - queueInfo(b).idx);
+      for (const id of ids) {
+        const qi = queueInfo(id), n = rows.filter(r => (r.ERRQ_ID ?? '') === id).length;
+        const c = el('div', { className: 'nwcol' }); c.style.setProperty('--qc', qi.color);
+        c.innerHTML = `<div class="nwch"><span class="qdot"></span><span class="qn"></span><span class="cnt">${n}</span></div>`;
+        c.querySelector('.qn').textContent = qi.name;
+        cols.appendChild(c); colOf[id] = c;
+      }
+    }
     for (const r of rows) {
-      const it = el('div', { className: 'nwi' + (seen.has(r.SID) ? '' : ' fresh') });
+      const it = el('div', { className: 'nwi' + (seen.has(r.SID) ? '' : ' fresh') + (view !== 'list' ? ' qc' : '') });
+      if (view !== 'list') it.style.setProperty('--qc', queueInfo(r.ERRQ_ID).color);
+      target = cols ? colOf[r.ERRQ_ID ?? ''] : box;
       it.innerHTML = `<a class="nwt"><span class="nwid">${prioHtml(r.PRIORITY).replace(/<\/span>.*/, '</span>')}#${r.SID}</span> <span class="nwtt"></span></a>
         <div class="nwm"><span class="nwc"></span><span class="hint">${esc(ago(r.ANLAGE_DATUM))}</span></div>
         <div class="nwb"><span class="dot" style="background:${statusInfo(r.STATUS)[2]}"></span><span class="hint">${esc(statusInfo(r.STATUS)[1])}${r.BEARBEITER_USER_ID ? ' · ' + esc(r.BEARBEITER_USER_ID) : ''}</span><span style="flex:1"></span>
           <button type="button" class="btn sm" data-a="take" title="Ticket übernehmen (Bearbeiter = ich)">✋ Nehmen</button></div>`;
       it.querySelector('.nwtt').textContent = r.TITEL || '';
       it.querySelector('.nwc').textContent = String(r.MATCHCODE || '').replace(/^\d+\s*-\s*/, '');
+      if (view === 'color') { const q = el('span', { className: 'qtag', textContent: queueInfo(r.ERRQ_ID).name }); it.querySelector('.nwb .hint').before(q); }
       wbLink(it.querySelector('.nwt'), ticketRoute(r.SID), () => { markSeen([r.SID]); openTicket(r.SID); });
       confirmBtn(it.querySelector('[data-a=take]'), 'Nehmen?', async () => {
         try {
@@ -3161,7 +3204,7 @@
           newLoad(); dashLoad(true);
         } catch (e) { toast(e.message); }
       });
-      box.appendChild(it);
+      target.appendChild(it);
     }
     if (dash.newRows && !rows.length) box.innerHTML = '<div class="hint" style="margin-top:6px">Keine neuen Tickets 🎉</div>';
     updateDashBadge();
@@ -4678,7 +4721,8 @@
     aiBar.querySelector('.im').textContent = mode === 'none' || reused
       ? `${what} ist kopiert. ${reused ? 'Zum Copilot-Tab wechseln (gleicher Chat), ' : 'In deinem Copilot-Chat '}mit Strg+V einfügen und senden, die Antwort kopieren – dann hier:`
       : `${what} ist kopiert. In Copilot ggf. mit Strg+V einfügen und senden, dort die Antwort kopieren – dann hier:`;
-    aiBar.classList.add('show'); applyPos(aiBar, 'ai');
+    if (settings().aiBar === true) { aiBar.classList.add('show'); applyPos(aiBar, 'ai'); }
+    else toast(`${what} kopiert – Antwort später über ✨ → „📋 Antwort einfügen“ übernehmen.`, 'ok', 3500);
     log('Copilot', act.name.replace(/^[^\p{L}\d]+/u, '') + ` (${text.length} Zeichen)`);
   }
   // Antwort aus der Zwischenablage holen (HTML bevorzugt); ohne Leserecht: Einfügefeld zum Strg+V
@@ -5289,7 +5333,7 @@
     $('stTheme').value = st.theme || 'auto'; $('stStart').value = st.startTab || 'dash';
     $('stFavBar').checked = st.favBar !== false;
     $('stRemTarget').value = st.remTarget || 'work'; $('stRemMin').value = String(st.remMinutes || 15);
-    $('stAiUrl').value = st.aiUrl || ''; $('stAiPrefill').checked = st.aiPrefill !== false; $('stAiOpen').value = aiOpenMode(); $('stAiShort').checked = st.aiShort === true; renderAiTemplates();
+    $('stAiUrl').value = st.aiUrl || ''; $('stAiPrefill').checked = st.aiPrefill !== false; $('stAiBar').checked = st.aiBar === true; $('stAiOpen').value = aiOpenMode(); $('stAiShort').checked = st.aiShort === true; renderAiTemplates();
     $('stCallMode').value = st.callMode || 'teams'; $('stPhoneCc').value = st.phoneCountry || '';
     $('stDictLang').value = st.dictLang || 'de-DE'; $('stDictCmd').checked = st.dictCommands !== false; $('stDictShow').checked = st.dictShow !== false;
     $('stSig').innerHTML = sanitize(st.signature || '');
@@ -5475,6 +5519,7 @@
   rteBar($('stSig'), 'sig');
   $('stAiUrl').addEventListener('change', () => { const v = $('stAiUrl').value.trim(); saveSettings({ ...settings(), aiUrl: /^https:\/\/\S+$/.test(v) ? v : '' }); });
   $('stAiPrefill').addEventListener('change', () => saveSettings({ ...settings(), aiPrefill: $('stAiPrefill').checked }));
+  $('stAiBar').addEventListener('change', () => { saveSettings({ ...settings(), aiBar: $('stAiBar').checked }); if (!$('stAiBar').checked) aiBar.classList.remove('show'); });
   $('stRemTarget').addEventListener('change', () => saveSettings({ ...settings(), remTarget: $('stRemTarget').value }));
   $('stRemMin').addEventListener('change', () => saveSettings({ ...settings(), remMinutes: Number($('stRemMin').value) }));
   $('stAiOpen').addEventListener('change', () => saveSettings({ ...settings(), aiOpen: $('stAiOpen').value }));
