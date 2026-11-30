@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         MultiData Werkbank (Beta)
 // @namespace    https://github.com/lukasebner1998-ship-it/multidata-werkbank
-// @version      1.8.0.24
+// @version      1.8.0.25
 // @description  Ticket-Werkbank für MultiData: Suche, Tickets & Kommentare bearbeiten, Zeiten buchen, Mails senden, Anhänge, Ticket anlegen, QuickClose
 // @author       Lukas Ebner
 // @match        https://csp.synaforce.com/mdweb/*
@@ -1438,7 +1438,12 @@
   #mdqt-panel tr.ghead:hover td{background:var(--mq-accent-soft)}
   #mdqt-panel tr.ghead .gtog{display:inline-block;width:14px;color:var(--mq-muted);font-size:11px}
   #mdqt-panel tr.ghead .gcnt{font-weight:500;font-size:12px;color:var(--mq-muted);margin-left:8px}
-  #mdqt-panel .tag.topic{background:var(--mq-accent-soft);color:var(--mq-accent-fg);margin-left:4px}
+  #mdqt-panel .tag.topic{--tc:#0d9488;background:color-mix(in srgb,var(--tc) 15%,transparent);color:color-mix(in srgb,var(--tc) 75%,#000);margin-left:4px;font-weight:600}
+  #mdqt-panel.dark .tag.topic{background:color-mix(in srgb,var(--tc) 22%,transparent);color:color-mix(in srgb,var(--tc) 60%,#fff)}
+  #mdqt-panel .topic-row input[type=color]{width:34px;height:30px;padding:2px;border:1px solid var(--mq-border2);border-radius:var(--mq-r);background:var(--mq-input);cursor:pointer;flex:none}
+  #mdqt-panel .topic-row input.ticon{width:44px !important;flex:none;text-align:center}
+  #mdqt-panel .topic-row .tprev{flex:none;min-width:90px}
+  #mdqt-panel .topic-row .tprev .tag{margin-left:0}
   #mdqt-panel .topic-row{margin-top:6px;align-items:center;gap:6px}
   #mdqt-panel .favbar{display:flex;flex-wrap:wrap;gap:6px;align-items:center;margin:-2px 0 10px;padding-bottom:10px;border-bottom:1px solid var(--mq-line)}
   #mdqt-panel .favbar::before{content:'★';color:var(--mq-amber);font-size:14px;margin-right:2px}
@@ -1902,7 +1907,7 @@
             </div>
           </div>
           <div class="dd" data-dd="more">
-            <button type="button" class="btn sm sec ddb" title="Priorität, Betreff ausschließen">Mehr Filter <b data-ref="ddMore"></b> <span class="car">▾</span></button>
+            <button type="button" class="btn sm sec ddb" title="Priorität filtern und Tickets mit bestimmten Wörtern im Betreff ausblenden">Mehr Filter · Ausschließen <b data-ref="ddMore"></b> <span class="car">▾</span></button>
             <div class="ddm" style="width:300px">
               <div class="row" style="gap:6px;margin-bottom:4px;align-items:center"><span class="ddh" style="flex:1;margin:0">Priorität</span><button class="btn sm sec" data-ref="sPrioAll">alle</button></div>
               <div class="chips list check" data-ref="sPrios"></div>
@@ -2746,7 +2751,11 @@
 
   // --- Themen: eigene Stichwörter im Betreff (z. B. „Wartung“: Wartungswoche, Wartung) zum Filtern und Gruppieren ---
   const NO_TOPIC = '__none__';
-  const DEFAULT_TOPICS = [{ id: 'wartung', name: 'Wartung', words: ['Wartungswoche', 'Wartung'] }];
+  const DEFAULT_TOPICS = [{ id: 'wartung', name: 'Wartung', words: ['Wartungswoche', 'Wartung'], color: '#0d9488', icon: '🔧' }];
+  // Etikett eines Themas mit eigener Farbe und eigenem Symbol (Standard: Petrol, 🏷)
+  const TOPIC_DEFAULT_COLOR = '#0d9488';
+  const topicIcon = t => (t && t.icon) || '🏷';
+  const topicTag = t => `<span class="tag topic" style="--tc:${/^#[0-9a-f]{6}$/i.test(t.color || '') ? t.color : TOPIC_DEFAULT_COLOR}" title="Thema">${esc(topicIcon(t))} ${esc(t.name)}</span>`;
   const topicsRaw = () => store.get(CFG.store.topics, null) ?? DEFAULT_TOPICS;
   const topics = () => topicsRaw().filter(t => t && t.name && (t.words || []).length);
   const topicHit = (title, t) => { const s = String(title || '').toLowerCase(); return t.words.some(w => s.includes(String(w).toLowerCase())); };
@@ -2759,7 +2768,7 @@
     for (const id of [...ui.selTopics]) if (!known.has(id)) ui.selTopics.delete(id); // gelöschte Themen
     for (const t of [...topics(), { id: NO_TOPIC, name: 'Ohne Thema' }]) {
       const c = el('button', { type: 'button', className: 'chip' + (ui.selTopics.has(t.id) ? ' sel' : ''), title: t.words ? 'Stichwörter: ' + t.words.join(' · ') : 'Betreff passt zu keinem Thema' });
-      c.textContent = (t.id === NO_TOPIC ? '∅ ' : '🏷 ') + t.name;
+      c.textContent = (t.id === NO_TOPIC ? '∅ ' : topicIcon(t) + ' ') + t.name;
       c.addEventListener('click', () => { ui.selTopics.has(t.id) ? ui.selTopics.delete(t.id) : ui.selTopics.add(t.id); renderTopicChips(); scheduleFacets(); });
       box.appendChild(c);
     }
@@ -2844,7 +2853,12 @@
     if (sel.length === 1) return [sel[0] === NO_TOPIC ? 'ohne Thema' : (topics().find(t => t.id === sel[0]) || {}).name || '?', true];
     return [`${sel.length} gewählt`, true];
   }, ['sTopics'])();
-  ddSummary('ddMore', () => { const n = (ui.selPrios.size ? 1 : 0) + ($('sNotText').value.trim() ? 1 : 0); return [n ? `(${n})` : '', n > 0]; }, ['sPrios', 'sNotText'])();
+  ddSummary('ddMore', () => {
+    const not = splitWords($('sNotText').value), parts = [];
+    if (ui.selPrios.size) parts.push(ui.selPrios.size === 1 ? prioInfo([...ui.selPrios][0])[1] : `${ui.selPrios.size} Prio.`);
+    if (not.length) parts.push('ohne „' + not.join('“, „') + '“');
+    return [parts.length ? '· ' + parts.join(' · ') : '', parts.length > 0];
+  }, ['sPrios', 'sNotText'])();
   ddSummary('ddView', () => {
     const g = $('sGroupBy'), k = SORT_KEYS.find(x => x[0] === ui.sort.key);
     return [`${g.value === 'none' ? '' : g.options[g.selectedIndex].text.replace(/ \(.*\)$/, '') + ' · '}${k ? k[1] : ui.sort.key} ${ui.sort.desc ? '↓' : '↑'}`, false];
@@ -2952,7 +2966,7 @@
     const G = {
       prio: { key: r => r.PRIORITY ?? null, rank: k => k ?? 99, html: k => prioHtml(k), text: k => prioInfo(k)[1] },
       topic: { key: r => r._TOPIC ? r._TOPIC.id : NO_TOPIC, rank: k => { const i = tops.findIndex(t => t.id === k); return i < 0 ? 1e6 : i; },
-        html: k => k === NO_TOPIC ? '<span class="hint">∅ Ohne Thema</span>' : '🏷 ' + esc((tops.find(t => t.id === k) || {}).name || k), text: k => k === NO_TOPIC ? 'ohne Thema' : (tops.find(t => t.id === k) || {}).name || k },
+        html: k => k === NO_TOPIC ? '<span class="hint">∅ Ohne Thema</span>' : (t => t ? topicTag(t) : esc(k))(tops.find(t => t.id === k)), text: k => k === NO_TOPIC ? 'ohne Thema' : (tops.find(t => t.id === k) || {}).name || k },
       status: { key: r => r.STATUS, rank: stIdx, html: k => `<span class="dot" style="background:${statusInfo(k)[2]}"></span>${esc(statusInfo(k)[1])}`, text: k => statusInfo(k)[1] },
       cust: { key: r => custName(r), rank: k => k ? k.toLowerCase() : '\uffff', html: k => esc(k || '– ohne Kunde –'), text: k => k || 'ohne Kunde' },
       user: { key: r => r.BEARBEITER_USER_ID || '', rank: k => k ? userLabel(k).toLowerCase() : '\uffff', html: k => k ? esc(userLabel(k)) : '<span class="hint">∅ ohne Bearbeiter</span>', text: k => k ? userLabel(k) : 'ohne Bearbeiter' },
@@ -3007,7 +3021,7 @@
         if (closed) continue;
         const [, sn, sc] = statusInfo(r.STATUS);
         const tr = el('tr', { className: 'r' });
-        const ttag = r._TOPIC && gb !== 'topic' ? ` <span class="tag topic" title="Thema">🏷 ${esc(r._TOPIC.name)}</span>` : '';
+        const ttag = r._TOPIC && gb !== 'topic' ? ' ' + topicTag(r._TOPIC) : '';
         tr.innerHTML = `<td style="white-space:nowrap">${prioHtml(r.PRIORITY)}</td><td class="n">${r.SID}</td><td>${esc(r.TITEL)}${ttag}</td><td>${esc(custName(r))}</td>
           <td><span class="dot" style="background:${sc}"></span>${esc(sn)}</td><td>${fmtDate(r.ANLAGE_DATUM)}</td><td>${esc(r.BEARBEITER_USER_ID || '')}</td>
           <td class="n">${fmtH(r.SUM_STD)}</td><td class="n">${fmtH(r.MEMO_SUM_ABRSTD)}</td>` +
@@ -3117,7 +3131,7 @@
       }
       const [, sn, sc] = statusInfo(r.STATUS), tp = topicOf(r.TITEL);
       const tr = el('tr', { className: 'r' });
-      tr.innerHTML = `<td style="white-space:nowrap">${prioHtml(r.PRIORITY)}</td><td class="n">${r.SID}</td><td>${esc(r.TITEL)}${tp ? ` <span class="tag topic">🏷 ${esc(tp.name)}</span>` : ''}</td>
+      tr.innerHTML = `<td style="white-space:nowrap">${prioHtml(r.PRIORITY)}</td><td class="n">${r.SID}</td><td>${esc(r.TITEL)}${tp ? ' ' + topicTag(tp) : ''}</td>
         <td>${esc(String(r.MATCHCODE || '').replace(/^\d+\s*-\s*/, ''))}</td><td style="white-space:nowrap"><span class="dot" style="background:${sc}"></span>${esc(sn)}</td>
         <td>${esc(r.BEARBEITER_USER_ID || '–')}</td><td>${fmtDate(r.ANLAGE_DATUM)}</td><td class="n">${fmtH(r.SUM_STD)}</td>`;
       tr.title = 'Klick: öffnen · Mittelklick oder Strg+Klick: in neuem Tab';
@@ -5439,18 +5453,25 @@
 
   // Themen bearbeiten (sofort gespeichert; Suche aktualisiert Filter und Gruppen)
   function saveTopics() {
-    const list = [...$('stTopics').querySelectorAll('.topic-row')].map(r => ({ id: r.dataset.id, name: r.querySelector('[data-a=name]').value.trim(), words: splitWords(r.querySelector('[data-a=words]').value) }));
+    const list = [...$('stTopics').querySelectorAll('.topic-row')].map(r => ({ id: r.dataset.id, name: r.querySelector('[data-a=name]').value.trim(), words: splitWords(r.querySelector('[data-a=words]').value),
+      color: r.querySelector('[data-a=color]').value, icon: r.querySelector('[data-a=icon]').value.trim() }));
     store.set(CFG.store.topics, list);
-    renderTopicChips(); if (ui.lastResult) renderResults();
+    // Vorschau des Etiketts in der Zeile aktualisieren
+    $('stTopics').querySelectorAll('.topic-row').forEach((r, i) => { const t = list[i]; r.querySelector('.tprev').innerHTML = t.name ? topicTag(t) : ''; });
+    renderTopicChips(); if (ui.lastResult) renderResults(); if (dash.rows) dashRender();
   }
   function renderTopicEditor() {
     const box = $('stTopics'); box.innerHTML = '';
     for (const t of topicsRaw()) {
       const r = el('div', { className: 'row topic-row' }); r.dataset.id = t.id || ('t' + Date.now() + Math.random().toString(36).slice(2, 6));
-      r.innerHTML = `<div class="c s" style="flex-basis:160px"><input type="text" data-a="name" placeholder="Name, z. B. Wartung"></div>
-        <div class="c"><input type="text" data-a="words" placeholder="Stichwörter, mit ; trennen – z. B. Wartungswoche; Wartung"></div>
+      r.innerHTML = `<input type="color" data-a="color" title="Farbe des Etiketts"><input type="text" data-a="icon" maxlength="4" placeholder="🏷" title="Symbol (Emoji), leer = 🏷" class="ticon">
+        <div class="c s" style="flex-basis:150px"><input type="text" data-a="name" placeholder="Name, z. B. Vor-Ort-Termin"></div>
+        <div class="c"><input type="text" data-a="words" placeholder="Stichwörter, mit ; trennen – z. B. vor Ort; Außeneinsatz"></div>
+        <span class="tprev"></span>
         <button type="button" class="btn sm sec" data-a="up" title="Nach oben (hat Vorrang)">↑</button><button type="button" class="btn sm warn" data-a="del" title="Thema löschen">✕</button>`;
       r.querySelector('[data-a=name]').value = t.name || ''; r.querySelector('[data-a=words]').value = (t.words || []).join('; ');
+      r.querySelector('[data-a=color]').value = /^#[0-9a-f]{6}$/i.test(t.color || '') ? t.color : TOPIC_DEFAULT_COLOR; r.querySelector('[data-a=icon]').value = t.icon || '';
+      r.querySelector('.tprev').innerHTML = t.name ? topicTag(t) : '';
       r.querySelectorAll('input').forEach(i => i.addEventListener('input', saveTopics));
       r.querySelector('[data-a=del]').addEventListener('click', () => { r.remove(); saveTopics(); });
       r.querySelector('[data-a=up]').addEventListener('click', () => { if (r.previousElementSibling) { r.previousElementSibling.before(r); saveTopics(); } });
@@ -5460,7 +5481,7 @@
   }
   $('stTopicAdd').addEventListener('click', () => {
     store.set(CFG.store.topics, [...topicsRaw(), { id: 't' + Date.now(), name: '', words: [] }]); renderTopicEditor();
-    const rows = $('stTopics').querySelectorAll('.topic-row'); rows[rows.length - 1].querySelector('input').focus();
+    const rows = $('stTopics').querySelectorAll('.topic-row'); rows[rows.length - 1].querySelector('[data-a=name]').focus();
   });
   renderTopicEditor();
 
@@ -5490,7 +5511,7 @@
       if (Array.isArray(d.topics) && d.topics.length) {
         const own = topicsRaw(), names = new Set(own.map(t => String(t.name).toLowerCase()));
         const add = d.topics.filter(t => t && t.name && Array.isArray(t.words) && !names.has(String(t.name).toLowerCase()))
-          .map(t => ({ id: 't' + Date.now() + Math.random().toString(36).slice(2, 6), name: String(t.name), words: t.words.map(String) }));
+          .map(t => ({ id: 't' + Date.now() + Math.random().toString(36).slice(2, 6), name: String(t.name), words: t.words.map(String), color: /^#[0-9a-f]{6}$/i.test(t.color || '') ? t.color : undefined, icon: t.icon ? String(t.icon).slice(0, 4) : undefined }));
         store.set(CFG.store.topics, [...own, ...add]); renderTopicEditor(); renderTopicChips();
         extra += `, ${add.length} Thema/Themen ergänzt`;
       }
