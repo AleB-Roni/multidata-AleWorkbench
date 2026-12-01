@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         MultiData Werkbank (Beta)
 // @namespace    https://github.com/lukasebner1998-ship-it/multidata-werkbank
-// @version      1.8.0.27
+// @version      1.8.0.28
 // @description  Ticket-Werkbank für MultiData: Suche, Tickets & Kommentare bearbeiten, Zeiten buchen, Mails senden, Anhänge, Ticket anlegen, QuickClose
 // @author       Lukas Ebner
 // @match        https://csp.synaforce.com/mdweb/*
@@ -1679,6 +1679,11 @@
   @container wb (max-width:900px){#mdqt-panel .dgrid{grid-template-columns:minmax(0,1fr)}#mdqt-panel .dside{order:-1}}
   #mdqt-panel .dside{position:sticky;top:-12px;max-height:calc(100vh - 140px);overflow:auto}
   #mdqt-panel .dtbl{margin-top:6px}
+  #mdqt-panel .dtbl td:has(> .qsel){padding:2px 4px}
+  #mdqt-panel .qsel{width:auto !important;min-height:26px;padding:1px 22px 1px 8px !important;font-size:13px;border:1px solid transparent !important;border-left:4px solid var(--qc) !important;
+    border-radius:var(--mq-r-sm);background-color:transparent !important;cursor:pointer;max-width:200px}
+  #mdqt-panel .qsel:hover,#mdqt-panel .qsel:focus{border-color:var(--mq-border2) !important;border-left-color:var(--qc) !important;background-color:var(--mq-input) !important}
+  #mdqt-panel .qsel:disabled{opacity:.6;cursor:wait}
   #mdqt-panel .nwf{margin:-2px 0 8px}
   #mdqt-panel .nwf summary{font-weight:500;font-size:12px;color:var(--mq-muted2);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
   #mdqt-panel .nwlist{display:flex;flex-direction:column;gap:6px}
@@ -3196,9 +3201,36 @@
         <td>${esc(r.BEARBEITER_USER_ID || '–')}</td><td>${fmtDate(r.ANLAGE_DATUM)}</td><td class="n">${fmtH(r.SUM_STD)}</td>`;
       tr.title = 'Klick: öffnen · Mittelklick oder Strg+Klick: in neuem Tab';
       wbRow(tr, ticketRoute(r.SID), () => openTicket(r.SID));
+      // Priorität und Status direkt in der Liste ändern (sofort gespeichert)
+      quickSelect(tr.children[0], r, 'PRIORITY', CFG.priorities.map(([id, n, c]) => [String(id), n, c]), String(r.PRIORITY ?? ''), v => Number(v), 'Priorität');
+      quickSelect(tr.children[4], r, 'STATUS', CFG.statuses, r.STATUS, v => v, 'Status');
       tb.appendChild(tr);
     }
     box.appendChild(tbl);
+  }
+  // Auswahlfeld in einer Tabellenzelle: ändert ein Ticketfeld sofort (frischer Stand aus MultiData, geprüftes Speichern)
+  function quickSelect(td, r, field, options, current, cast, what) {
+    td.classList.remove('l'); td.innerHTML = '';
+    const sel = el('select', { className: 'qsel', title: `${what} ändern (wird sofort gespeichert)` });
+    const opts = options.some(o => String(o[0]) === String(current)) ? options : [...options, [current, current || '–', '#999']];
+    for (const [id, n] of opts) sel.appendChild(el('option', { value: String(id), textContent: n }));
+    sel.value = String(current);
+    const paint = () => { const o = opts.find(x => String(x[0]) === sel.value); sel.style.setProperty('--qc', o ? o[2] : '#999'); };
+    paint();
+    for (const ev of ['click', 'mousedown', 'auxclick']) sel.addEventListener(ev, e => e.stopPropagation()); // Zeile nicht öffnen
+    sel.addEventListener('change', async () => {
+      const v = sel.value; sel.disabled = true; paint();
+      try {
+        const t = await ticketBySid(r.SID);
+        if (!t) throw new Error(`Ticket ${r.SID} nicht gefunden.`);
+        await updateTicket(t, { [field]: cast(v) });
+        r[field] = cast(v);
+        toast(`#${r.SID}: ${what} „${(opts.find(x => String(x[0]) === v) || [, v])[1]}“ gespeichert.`, 'ok', 3000);
+        dashLoad(true);
+      } catch (e) { toast(e.message); sel.value = String(current); paint(); }
+      finally { sel.disabled = false; }
+    });
+    td.appendChild(sel);
   }
   // --- Widget „Neue Tickets“ ---
   const ago = iso => {
