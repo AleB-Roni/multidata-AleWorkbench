@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         MultiData Werkbank (Beta)
 // @namespace    https://github.com/lukasebner1998-ship-it/multidata-werkbank
-// @version      1.8.0.27
+// @version      1.8.0.29
 // @description  Ticket-Werkbank für MultiData: Suche, Tickets & Kommentare bearbeiten, Zeiten buchen, Mails senden, Anhänge, Ticket anlegen, QuickClose
 // @author       Lukas Ebner
 // @match        https://csp.synaforce.com/mdweb/*
@@ -1658,6 +1658,19 @@
   #mdqt-panel .remm{width:400px}
   #mdqt-panel .dgrid{display:grid;grid-template-columns:minmax(0,1fr) 310px;gap:12px;align-items:start}
   #mdqt-panel .dleft{display:flex;flex-direction:column;gap:12px;min-width:0}
+  #mdqt-panel .drem{border-color:var(--mq-amber);box-shadow:0 0 0 3px color-mix(in srgb,var(--mq-amber) 18%,transparent)}
+  #mdqt-panel .rmrow{display:flex;align-items:center;gap:8px;padding:6px 4px;border-bottom:1px solid var(--mq-line);font-size:13px;min-width:0;flex-wrap:wrap}
+  #mdqt-panel .rmrow:last-child{border-bottom:none}
+  #mdqt-panel .rmrow.due{background:var(--mq-unread);border-radius:var(--mq-r-sm)}
+  #mdqt-panel .rmrow .rmt{display:flex;flex-direction:column;line-height:1.15;min-width:84px;font-size:12px}
+  #mdqt-panel .rmrow .rmt b{font-size:14px;font-variant-numeric:tabular-nums}
+  #mdqt-panel .rmrow .rmt span{color:var(--mq-muted)}
+  #mdqt-panel .rmrow.late .rmt span{color:var(--mq-danger);font-weight:600}
+  #mdqt-panel .rmrow .ul{min-width:0;max-width:50%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--mq-fg);text-decoration:none;cursor:pointer;font-weight:600}
+  #mdqt-panel .rmrow .ul b{color:var(--mq-accent-fg)}
+  #mdqt-panel .rmrow .rmn{color:var(--mq-muted2);font-size:12px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;min-width:0}
+  #mdqt-panel .rmplan{margin-top:6px}
+  #mdqt-panel .rmplan summary{font-weight:500;font-size:12px;color:var(--mq-muted2)}
   #mdqt-panel details.dupd>summary .btn{font-weight:600}
   #mdqt-panel .ulist{display:flex;flex-direction:column;max-height:300px;overflow:auto}
   #mdqt-panel .urow{display:flex;align-items:center;gap:8px;padding:5px 4px;border-bottom:1px solid var(--mq-line);font-size:13px;min-width:0}
@@ -1679,6 +1692,14 @@
   @container wb (max-width:900px){#mdqt-panel .dgrid{grid-template-columns:minmax(0,1fr)}#mdqt-panel .dside{order:-1}}
   #mdqt-panel .dside{position:sticky;top:-12px;max-height:calc(100vh - 140px);overflow:auto}
   #mdqt-panel .dtbl{margin-top:6px}
+  #mdqt-panel .dtbl td:has(> .qshow){padding-top:3px;padding-bottom:3px}
+  #mdqt-panel .qshow{display:inline-flex;align-items:center;gap:0;border:1px solid transparent;background:transparent;color:var(--mq-fg);font:13px/1.3 var(--mq-font);
+    padding:2px 6px;margin:0 -6px;border-radius:var(--mq-r-sm);cursor:pointer;white-space:nowrap;text-align:left}
+  #mdqt-panel .qshow .qcar{margin-left:4px;font-size:10px;color:var(--mq-muted);opacity:0;transition:opacity .1s}
+  #mdqt-panel .qshow:hover,#mdqt-panel .qshow:focus-visible{border-color:var(--mq-border2);background:var(--mq-input);outline:none}
+  #mdqt-panel .qshow:hover .qcar,#mdqt-panel .qshow:focus-visible .qcar{opacity:1}
+  #mdqt-panel .qsel{width:auto !important;min-height:26px;padding:1px 6px !important;font-size:13px;max-width:200px}
+  #mdqt-panel .qsel:disabled{opacity:.6;cursor:wait}
   #mdqt-panel .nwf{margin:-2px 0 8px}
   #mdqt-panel .nwf summary{font-weight:500;font-size:12px;color:var(--mq-muted2);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
   #mdqt-panel .nwlist{display:flex;flex-direction:column;gap:6px}
@@ -1863,6 +1884,11 @@
       <section data-tab="dash">
         <div class="dgrid">
           <div class="dleft">
+          <div class="tile drem" data-ref="rmTile" style="display:none">
+            <div class="tth">⏰ Erinnerungen <span class="cnt" data-ref="rmCount"></span></div>
+            <div data-ref="rmList"></div>
+            <details class="rmplan" data-ref="rmPlan"><summary>Geplant <span data-ref="rmPlanCount"></span></summary><div data-ref="rmPlanList"></div></details>
+          </div>
           <details class="tile dupd" data-ref="uTile">
             <summary>🔔 Ticket-Updates <span class="cnt" data-ref="uCount">–</span><span style="flex:1"></span>
               <button type="button" class="btn sm sec" data-ref="uClear" title="Alle angezeigten Updates entfernen">✕ Alle entfernen</button></summary>
@@ -2144,6 +2170,7 @@
             <option value="work">Outlook im Web – Arbeitskonto (outlook.office.com)</option><option value="private">Outlook.com – privates Konto</option>
             <option value="ics">.ics-Datei – öffnet in Outlook am Desktop</option></select></div>
           <div class="c s" style="flex-basis:140px"><label class="l">Standard-Dauer</label><select data-ref="stRemMin"><option value="15">15 Min.</option><option value="30">30 Min.</option><option value="60">1 Std.</option></select></div>
+          <div class="c s" style="flex-basis:200px"><label class="l">In der Übersicht zeigen ab</label><select data-ref="stRemLead"><option value="0">zum Zeitpunkt</option><option value="15">15 Min. vorher</option><option value="30">30 Min. vorher</option><option value="60">1 Std. vorher</option></select></div>
         </div>
         <div class="hint" style="margin-top:4px">.ics: Damit sich die Datei direkt in Outlook öffnet, im Browser bei der heruntergeladenen Datei „Dateien dieses Typs immer öffnen“ wählen.</div>
         </details>
@@ -3196,9 +3223,47 @@
         <td>${esc(r.BEARBEITER_USER_ID || '–')}</td><td>${fmtDate(r.ANLAGE_DATUM)}</td><td class="n">${fmtH(r.SUM_STD)}</td>`;
       tr.title = 'Klick: öffnen · Mittelklick oder Strg+Klick: in neuem Tab';
       wbRow(tr, ticketRoute(r.SID), () => openTicket(r.SID));
+      // Priorität und Status direkt in der Liste ändern (sofort gespeichert)
+      quickSelect(tr.children[0], r, 'PRIORITY', CFG.priorities.map(([id, n, c]) => [String(id), n, c]), String(r.PRIORITY ?? ''), v => Number(v), 'Priorität');
+      quickSelect(tr.children[4], r, 'STATUS', CFG.statuses, r.STATUS, v => v, 'Status');
       tb.appendChild(tr);
     }
     box.appendChild(tbl);
+  }
+  // Auswahlfeld in einer Tabellenzelle: ändert ein Ticketfeld sofort (frischer Stand aus MultiData, geprüftes Speichern)
+  // Feld in einer Tabellenzelle schnell ändern: zeigt normalen Text (Punkt + Name), erst ein Klick öffnet die Auswahl;
+  // Änderung wird sofort gespeichert (frischer Stand aus MultiData, geprüftes Update)
+  function quickSelect(td, r, field, options, current, cast, what) {
+    td.classList.remove('l'); td.innerHTML = '';
+    const opts = options.some(o => String(o[0]) === String(current)) ? options : [...options, [current, current || '–', '#999']];
+    const label = v => { const o = opts.find(x => String(x[0]) === String(v)) || [v, v || '–', '#999']; return [o[1], o[2]]; };
+    const show = el('button', { type: 'button', className: 'qshow', title: `${what} ändern – klicken` });
+    const paintShow = v => { const [n, c] = label(v); show.innerHTML = `<span class="${field === 'PRIORITY' ? 'flag' : 'dot'}" style="background:${c}"></span>${esc(n)}<span class="qcar">▾</span>`; };
+    paintShow(current);
+    const sel = el('select', { className: 'qsel', title: `${what} ändern (wird sofort gespeichert)` });
+    for (const [id, n] of opts) sel.appendChild(el('option', { value: String(id), textContent: n }));
+    sel.value = String(current); sel.style.display = 'none';
+    const close = () => { sel.style.display = 'none'; show.style.display = ''; };
+    for (const ev of ['click', 'mousedown', 'auxclick']) { sel.addEventListener(ev, e => e.stopPropagation()); show.addEventListener(ev, e => e.stopPropagation()); } // Zeile nicht öffnen
+    show.addEventListener('click', () => {
+      show.style.display = 'none'; sel.style.display = ''; sel.focus();
+      try { sel.showPicker(); } catch { /* ältere Browser: Liste per Klick/Tastatur öffnen */ }
+    });
+    sel.addEventListener('blur', () => { if (!sel.disabled) close(); });
+    sel.addEventListener('keydown', e => { if (e.key === 'Escape') { sel.value = String(current); close(); } });
+    sel.addEventListener('change', async () => {
+      const v = sel.value; sel.disabled = true; paintShow(v);
+      try {
+        const t = await ticketBySid(r.SID);
+        if (!t) throw new Error(`Ticket ${r.SID} nicht gefunden.`);
+        await updateTicket(t, { [field]: cast(v) });
+        r[field] = cast(v); current = v;
+        toast(`#${r.SID}: ${what} „${label(v)[0]}“ gespeichert.`, 'ok', 3000);
+        dashLoad(true);
+      } catch (e) { toast(e.message); sel.value = String(current); paintShow(current); }
+      finally { sel.disabled = false; close(); }
+    });
+    td.append(show, sel);
   }
   // --- Widget „Neue Tickets“ ---
   const ago = iso => {
@@ -3286,8 +3351,57 @@
   function markSeen(sids) { const s = seenSet(); sids.forEach(x => s.add(x)); store.set(SEEN_KEY, [...s].slice(-500)); updateDashBadge(); }
   function updateDashBadge() {
     const seen = seenSet(), n = (dash.newRows || []).filter(r => !seen.has(r.SID) && !nwHidden(r)).length;
-    $('bDash').textContent = n || '';
+    $('bDash').textContent = (n + remDue().length) || '';
   }
+  // --- Erinnerungen: ab „Vorlauf“ (Standard 30 Min.) vor dem Zeitpunkt ganz oben in der Übersicht ---
+  const remLead = () => { const v = Number(settings().remLead ?? 30); return (isNaN(v) ? 30 : v) * 60e3; };
+  const remAll = () => store.get(REM_KEY, []).sort((a, b) => a.at - b.at);
+  const remDue = () => remAll().filter(x => x.at - remLead() <= Date.now() && !(x.until > Date.now()));
+  const remSave = list => { store.set(REM_KEY, list); renderReminders(); updateDashBadge(); };
+  const remWhen = at => {
+    const m = Math.round((at - Date.now()) / 60000), hm = new Date(at).toLocaleTimeString('de-DE').slice(0, 5);
+    const day = new Date(at).toDateString() === new Date().toDateString() ? '' : new Date(at).toLocaleDateString('de-DE', { weekday: 'short', day: '2-digit', month: '2-digit' }) + ' ';
+    return { text: day + hm, rel: m > 0 ? `in ${m < 60 ? m + ' Min.' : Math.round(m / 60) + ' Std.'}` : m === 0 ? 'jetzt' : `seit ${-m < 60 ? -m + ' Min.' : Math.round(-m / 60) + ' Std.'} fällig`, late: m <= 0 };
+  };
+  function renderReminders() {
+    const all = remAll(), due = remDue(), dueIds = new Set(due.map(x => x.id)), plan = all.filter(x => !dueIds.has(x.id));
+    $('rmTile').style.display = all.length ? '' : 'none';
+    $('rmCount').textContent = due.length ? String(due.length) : '';
+    const row = (x, isDue) => {
+      const w = remWhen(x.at), r = el('div', { className: 'rmrow' + (isDue ? ' due' : '') + (w.late ? ' late' : '') });
+      r.innerHTML = `<span class="rmt"><b></b><span></span></span><a class="ul"><b>#${esc(x.sid)}</b> <span></span></a><span class="rmn"></span><span style="flex:1"></span>`;
+      r.querySelector('.rmt b').textContent = w.text; r.querySelector('.rmt span').textContent = !isDue && x.until > Date.now() ? `zurückgestellt bis ${new Date(x.until).toLocaleTimeString('de-DE').slice(0, 5)}` : w.rel;
+      r.querySelector('.ul span').textContent = x.title; r.querySelector('.rmn').textContent = x.note || x.cust || '';
+      wbLink(r.querySelector('.ul'), ticketRoute(x.sid), () => openTicket(x.sid));
+      if (isDue) {
+        const snooze = el('button', { type: 'button', className: 'btn sm sec', textContent: '+15 Min.', title: 'In 15 Minuten erneut erinnern' });
+        snooze.addEventListener('click', () => remSave(store.get(REM_KEY, []).map(y => y.id === x.id ? { ...y, until: Date.now() + 15 * 60e3, notified: false } : y)));
+        r.appendChild(snooze);
+      }
+      const done = el('button', { type: 'button', className: 'btn sm' + (isDue ? '' : ' sec'), textContent: isDue ? '✓ Erledigt' : '✕', title: isDue ? 'Erinnerung erledigt – entfernen' : 'Erinnerung löschen' });
+      done.addEventListener('click', () => remSave(store.get(REM_KEY, []).filter(y => y.id !== x.id)));
+      r.appendChild(done);
+      return r;
+    };
+    const box = $('rmList'); box.innerHTML = '';
+    for (const x of due) box.appendChild(row(x, true));
+    if (!due.length) box.innerHTML = '<div class="hint" style="padding:2px">Gerade nichts fällig.</div>';
+    const pb = $('rmPlanList'); pb.innerHTML = '';
+    for (const x of plan) pb.appendChild(row(x, false));
+    $('rmPlanCount').textContent = `(${plan.length})`;
+    $('rmPlan').style.display = plan.length ? '' : 'none';
+  }
+  // fällig werdende Erinnerungen melden (einmal je Erinnerung, auch wenn ein anderer Reiter offen ist)
+  function checkReminders() {
+    const due = remDue().filter(x => !x.notified);
+    if (due.length) {
+      for (const x of due) { const w = remWhen(x.at); toast(`⏰ Erinnerung ${w.text} (${w.rel}): #${x.sid} ${x.title}${x.note ? ' – ' + x.note : ''}`, 'warn', 15000); }
+      const ids = new Set(due.map(x => x.id));
+      store.set(REM_KEY, store.get(REM_KEY, []).map(y => ids.has(y.id) ? { ...y, notified: true } : y));
+    }
+    renderReminders(); updateDashBadge();
+  }
+  persistDetails($('rmPlan'), 'dash.remPlan', false);
   // --- AleRt: Handy-Meldung bei neuen Tickets (eigener Filter, ⚙ → „📱 AleRt“) ---
   // Schickt NUR die Anzahl neuer Tickets an die AleRt-App auf diesem PC – keine Nummer, kein Betreff, kein Kunde.
   const AL_KEY = 'mdqt.aleRt', AL_KNOWN = 'mdqt.aleRtKnown';
@@ -3377,7 +3491,7 @@
   $('uClear').addEventListener('click', e => e.preventDefault()); // Klick im Kopf soll die Kachel nicht zuklappen
   persistDetails($('uTile'), 'dash.updates', true);
   function dashShow() {
-    renderUpdates();
+    renderUpdates(); renderReminders();
     if (!dash.applied) { dash.applied = true; loadUsers().catch(() => null).then(dashApplyCfg); }
     if (!dash.rows || Date.now() - dash.at > 60e3) dashLoad(!!dash.rows);
     if (!dash.newRows || Date.now() - dash.newAt > 60e3) newLoad();
@@ -3390,6 +3504,7 @@
   // regelmäßig: Widget nach Intervall (auch wenn ein anderer Reiter offen ist), Liste nur, wenn die Übersicht sichtbar ist
   setInterval(() => {
     if (!ui.initDone) return;
+    checkReminders();
     if (!dash.applied) { dash.applied = true; loadUsers().catch(() => null).then(dashApplyCfg); }
     if (Date.now() - dash.newAt > newCfg().every * 60e3 - 5000) newLoad();
     const typing = document.activeElement && document.activeElement.closest && document.activeElement.closest('section[data-tab=dash]');
@@ -3523,6 +3638,7 @@
       body: [note ? note + '\n' : '', `Ticket #${t.SID}: ${t.TITEL || ''}`, cust ? `Kunde: ${cust}` : '', `Status: ${statusInfo(t.STATUS)[1]}`, '',
         `Werkbank: ${appUrl(ticketRoute(t.SID))}`, `MultiData: ${mdShareUrl(t.SID)}`].filter((x, i) => x !== '' || i === 4).join('\n') };
   }
+  const REM_KEY = 'mdqt.reminders';
   function createReminder(t, start, minutes, note) {
     const end = new Date(start.getTime() + minutes * 60e3), { subject, body } = reminderText(t, note);
     const target = settings().remTarget || 'work';
@@ -3539,6 +3655,9 @@
       window.open(`${host}/calendar/deeplink/compose?${q.toString().replace(/\+/g, '%20')}`, '_blank', 'noopener');
     }
     log('Erinnerung angelegt', `#${t.SID} ${start.toLocaleString('de-DE', { dateStyle: 'short', timeStyle: 'short' })}${note ? ' – ' + note : ''}`);
+    // auch in der Werkbank merken: erscheint vor dem Zeitpunkt ganz oben in der Übersicht
+    store.set(REM_KEY, [...store.get(REM_KEY, []), { id: 'rm' + Date.now(), sid: t.SID, title: t.TITEL || '', cust: String(t.MATCHCODE || '').replace(/^\d+\s*-\s*/, ''), at: start.getTime(), note: note || '' }]);
+    if (typeof renderReminders === 'function') renderReminders();
   }
   // Menü am Knopf „⏰“: Schnellwahl, eigener Zeitpunkt, Dauer, Notiz
   function reminderMenu(dd, t) {
@@ -5452,7 +5571,7 @@
     const st = settings();
     $('stTheme').value = st.theme || 'auto'; $('stStart').value = st.startTab || 'dash';
     $('stFavBar').checked = st.favBar !== false;
-    $('stRemTarget').value = st.remTarget || 'work'; $('stRemMin').value = String(st.remMinutes || 15);
+    $('stRemTarget').value = st.remTarget || 'work'; $('stRemMin').value = String(st.remMinutes || 15); $('stRemLead').value = String(st.remLead ?? 30);
     $('stAiUrl').value = st.aiUrl || ''; $('stAiPrefill').checked = st.aiPrefill !== false; $('stAiBar').checked = st.aiBar === true; $('stAiOpen').value = aiOpenMode(); $('stAiShort').checked = st.aiShort === true; renderAiTemplates();
     $('stCallMode').value = st.callMode || 'teams'; $('stPhoneCc').value = st.phoneCountry || '';
     $('stDictLang').value = st.dictLang || 'de-DE'; $('stDictCmd').checked = st.dictCommands !== false; $('stDictShow').checked = st.dictShow !== false;
@@ -5649,6 +5768,7 @@
   $('stAiBar').addEventListener('change', () => { saveSettings({ ...settings(), aiBar: $('stAiBar').checked }); if (!$('stAiBar').checked) aiBar.classList.remove('show'); });
   $('stRemTarget').addEventListener('change', () => saveSettings({ ...settings(), remTarget: $('stRemTarget').value }));
   $('stRemMin').addEventListener('change', () => saveSettings({ ...settings(), remMinutes: Number($('stRemMin').value) }));
+  $('stRemLead').addEventListener('change', () => { saveSettings({ ...settings(), remLead: Number($('stRemLead').value) }); checkReminders(); });
   $('stAiOpen').addEventListener('change', () => saveSettings({ ...settings(), aiOpen: $('stAiOpen').value }));
   $('stAiShort').addEventListener('change', () => {
     saveSettings({ ...settings(), aiShort: $('stAiShort').checked });
