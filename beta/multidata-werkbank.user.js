@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         MultiData Werkbank (Beta)
 // @namespace    https://github.com/lukasebner1998-ship-it/multidata-werkbank
-// @version      1.8.0.25
+// @version      1.8.0.27
 // @description  Ticket-Werkbank für MultiData: Suche, Tickets & Kommentare bearbeiten, Zeiten buchen, Mails senden, Anhänge, Ticket anlegen, QuickClose
 // @author       Lukas Ebner
 // @match        https://csp.synaforce.com/mdweb/*
@@ -330,7 +330,13 @@
     };
   })();
   // Nach jeder Schreibaktion: betroffene Tickets melden (Suche, offenes Ticket und Zeiten aktualisieren sich)
-  const ticketsChanged = (...sids) => bus.emit('tickets', sids.filter(Boolean).map(Number));
+  const OWN_KEY = 'mdqt.ownChanged';
+  const ticketsChanged = (...sids) => {
+    const list = sids.filter(Boolean).map(Number);
+    try { const own = JSON.parse(localStorage.getItem(OWN_KEY) || '{}'), now = Date.now(); for (const sid of list) own[sid] = now;
+      for (const [k, v] of Object.entries(own)) if (now - v > 864e5) delete own[k]; localStorage.setItem(OWN_KEY, JSON.stringify(own)); } catch { /* egal */ }
+    bus.emit('tickets', list);
+  };
 
   // ===========================================================================
   // 4. API-Schicht
@@ -987,17 +993,23 @@
     h.snap = snap; h.seen = now; h.ch = h.ch.slice(0, 150);
     histSave(t.SID, h);
   }
-  async function createTicket({ adrRowId, title, html, suppressNotify, priority = null, status = null }) {
+  // userId: undefined = Standard (ich), null = kein Bearbeiter (Ticket bleibt in der Queue), sonst Benutzer-ID; errqId: Queue (leer = Standard)
+  async function createTicket({ adrRowId, title, html, suppressNotify, priority = null, status = null, userId, errqId = null }) {
     const d = await api('data/InitNewRow/DLG_TICKET_CREATE', { tableName: 'DLG_TICKET_CREATE', values: { MEMO_BATCH: 'true' }, copy: false });
     const r = await exec('DLG_TICKET_CREATE', 'Cmd.CreateTicket', 'Md_WebUser.CreateTicket', {
       adrRowId, title, theNotiz: html, priority: priority ?? d.PRIORITY ?? 3, status: status ?? d.STATUS ?? 'N', errId: d.ERR_ID ?? 'REQUEST',
-      errqId: d.ERRQ_ID ?? 1, userId: d.BEARBEITER_USER_ID, abtId: null, termin: null, vDate: null,
+      errqId: errqId ?? d.ERRQ_ID ?? 1, userId: userId === undefined ? d.BEARBEITER_USER_ID : userId, abtId: null, termin: null, vDate: null,
       supNotify: !!suppressNotify, noSla: false, ticketIdExt: null, prjId: null, Mt_Document: null,
     });
     const rowId = JSON.parse(r.selectInfos || '[]')[0]?.rowIds?.[0];
     if (!rowId) throw new Error('Ticket angelegt, aber keine ID erhalten.');
-    const t = await ticketByRowId(rowId);
-    log('Ticket angelegt', `#${t.SID} ${title}`);
+    let t = await ticketByRowId(rowId);
+    // Hat MultiData Bearbeiter/Queue anders gesetzt als gewünscht (z. B. Ersteller als Bearbeiter), gleich korrigieren
+    const fix = {};
+    if (userId !== undefined && (t.BEARBEITER_USER_ID || null) !== (userId || null)) fix.BEARBEITER_USER_ID = userId || null;
+    if (errqId != null && String(t.ERRQ_ID ?? '') !== String(errqId)) fix.ERRQ_ID = Number(errqId);
+    if (Object.keys(fix).length) { await updateRow('MDERRDA', t, fix, TICKET_DETAIL_COLS); t = await ticketByRowId(rowId); }
+    log('Ticket angelegt', `#${t.SID} ${title}${t.BEARBEITER_USER_ID ? '' : ' (ohne Bearbeiter)'}`);
     ticketsChanged(t.SID);
     return t;
   }
@@ -1198,7 +1210,7 @@
 
   // --- Inbox: Benachrichtigungen aus meinen Tickets ---
   // Typen: assign (neu zugewiesen), reply (Kundenantwort), comment (Kommentar von Kolleg:in), reopen (Wieder neu), due (Termin fällig), md (MultiData)
-  const INBOX_TYPES = { assign: '🆕 Neu zugewiesen', reply: '✉ Kundenantwort', comment: '💬 Kommentar Kolleg:in', reopen: '🔁 Wieder neu', due: '⏰ Termin fällig', md: '🔔 MultiData' };
+  const INBOX_TYPES = { assign: '🆕 Neu zugewiesen', reply: '✉ Kundenantwort', comment: '💬 Kommentar Kolleg:in', reopen: '🔁 Wieder neu', due: '⏰ Termin fällig', change: '✎ Änderung', md: '🔔 MultiData' };
   const inboxState = () => ({ items: {}, known: null, last: null, ...store.get(CFG.store.inbox, {}) });
   let inboxBusy = null;
   function refreshInbox() { return inboxBusy ||= doRefreshInbox().finally(() => { inboxBusy = null; }); }
@@ -1245,7 +1257,18 @@
         else if (c.BEARBEITER_USER_ID && c.BEARBEITER_USER_ID !== 'SUPPORT') add('comment:' + c.SID, { type: 'comment', date: c.LST_DATUM, ...base(t), from: c.BEARBEITER_USER_ID, text: snip });
       }
     }
-    // 5) Benachrichtigungen von MultiData selbst
+    // 5) Änderungen an meinen offenen Tickets (Status, Felder …), die keine Antwort/kein Kommentar waren und nicht von mir über die Werkbank kamen
+    const prevMod = st.mod || {}, own = (() => { try { return JSON.parse(localStorage.getItem(OWN_KEY) || '{}'); } catch { return {}; } })();
+    const eventSids = new Set(Object.values(st.items).filter(x => (x.found || '') === now).map(x => x.sid));
+    for (const t of open) {
+      const was = prevMod[t.SID];
+      if (firstRun || !was || !t.DATE_MODIFIED || t.DATE_MODIFIED === was || eventSids.has(t.SID)) continue;
+      const modTs = Date.parse(t.DATE_MODIFIED);
+      if (own[t.SID] && Math.abs(modTs - own[t.SID]) < 10 * 60e3) continue; // eigene Änderung
+      add('change:' + t.SID + ':' + t.DATE_MODIFIED, { type: 'change', date: t.DATE_MODIFIED, ...base(t), text: `Ticket geändert – Status: ${statusInfo(t.STATUS)[1]}` }, false);
+    }
+    st.mod = Object.fromEntries(open.map(t => [t.SID, t.DATE_MODIFIED || '']));
+    // 6) Benachrichtigungen von MultiData selbst
     try {
       const n = await api('notification/load', {});
       for (const x of (n.notifications || [])) {
@@ -1259,6 +1282,12 @@
     st.last = now;
     store.set(CFG.store.inbox, st);
     return st;
+  }
+  // Ticket-Updates auf der Übersicht entfernen (in der Inbox bleiben sie als gelesen erhalten)
+  function dismissInbox(keys) {
+    const st = inboxState();
+    for (const k of keys) if (st.items[k]) { st.items[k].dismissed = true; st.items[k].read = true; }
+    store.set(CFG.store.inbox, st);
   }
   function setInboxRead(keys, read = true) {
     const st = inboxState();
@@ -1628,6 +1657,25 @@
   #mdqt-panel .cflist .chk i{color:var(--mq-muted);font-style:normal;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
   #mdqt-panel .remm{width:400px}
   #mdqt-panel .dgrid{display:grid;grid-template-columns:minmax(0,1fr) 310px;gap:12px;align-items:start}
+  #mdqt-panel .dleft{display:flex;flex-direction:column;gap:12px;min-width:0}
+  #mdqt-panel details.dupd>summary .btn{font-weight:600}
+  #mdqt-panel .ulist{display:flex;flex-direction:column;max-height:300px;overflow:auto}
+  #mdqt-panel .urow{display:flex;align-items:center;gap:8px;padding:5px 4px;border-bottom:1px solid var(--mq-line);font-size:13px;min-width:0}
+  #mdqt-panel .urow:last-child{border-bottom:none}
+  #mdqt-panel .urow:hover{background:var(--mq-hover)}
+  #mdqt-panel .urow.unread{box-shadow:inset 3px 0 0 var(--mq-amber)}
+  #mdqt-panel .urow.unread .ul{font-weight:600}
+  #mdqt-panel .urow .ul{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--mq-fg);text-decoration:none;cursor:pointer;font-weight:400}
+  #mdqt-panel .urow .ul b{color:var(--mq-accent-fg);font-variant-numeric:tabular-nums}
+  #mdqt-panel .urow .ul:hover span{text-decoration:underline}
+  #mdqt-panel .urow .hint{white-space:nowrap;font-size:11px}
+  #mdqt-panel .ut{flex:none;font-size:11px;font-weight:600;padding:1px 8px;border-radius:999px;background:var(--mq-tag);color:var(--mq-muted2);white-space:nowrap;min-width:92px;text-align:center}
+  #mdqt-panel .ut-reply{background:#dbeafe;color:#1d4ed8}#mdqt-panel .ut-comment{background:#ede9fe;color:#6d28d9}#mdqt-panel .ut-change{background:#fef3c7;color:#b45309}
+  #mdqt-panel .ut-assign{background:#dcfce7;color:#15803d}#mdqt-panel .ut-reopen{background:#fee2e2;color:#b91c1c}
+  #mdqt-panel.dark .ut-reply{background:#172554;color:#93c5fd}#mdqt-panel.dark .ut-comment{background:#2e1065;color:#c4b5fd}#mdqt-panel.dark .ut-change{background:#451a03;color:#fcd34d}
+  #mdqt-panel.dark .ut-assign{background:#052e16;color:#86efac}#mdqt-panel.dark .ut-reopen{background:#450a0a;color:#fca5a5}
+  #mdqt-panel .urow .ux{flex:none;border:none;background:transparent;color:var(--mq-muted);cursor:pointer;border-radius:var(--mq-r-sm);padding:2px 6px;font-size:13px}
+  #mdqt-panel .urow .ux:hover{background:#fee2e2;color:var(--mq-danger)}
   @container wb (max-width:900px){#mdqt-panel .dgrid{grid-template-columns:minmax(0,1fr)}#mdqt-panel .dside{order:-1}}
   #mdqt-panel .dside{position:sticky;top:-12px;max-height:calc(100vh - 140px);overflow:auto}
   #mdqt-panel .dtbl{margin-top:6px}
@@ -1814,6 +1862,12 @@
       <!-- ÜBERSICHT -->
       <section data-tab="dash">
         <div class="dgrid">
+          <div class="dleft">
+          <details class="tile dupd" data-ref="uTile">
+            <summary>🔔 Ticket-Updates <span class="cnt" data-ref="uCount">–</span><span style="flex:1"></span>
+              <button type="button" class="btn sm sec" data-ref="uClear" title="Alle angezeigten Updates entfernen">✕ Alle entfernen</button></summary>
+            <div data-ref="uList" class="ulist"></div>
+          </details>
           <div class="dmain tile">
             <div class="tth">🏠 Meine Tickets <span class="cnt" data-ref="dCount">–</span><span style="flex:1"></span>
               <span class="hint" data-ref="dLast" style="font-weight:400"></span><button class="btn sm sec" data-ref="dReload" title="Jetzt aktualisieren">↻</button></div>
@@ -1834,6 +1888,7 @@
             </div>
             <div class="msg" data-ref="dMsg"></div>
             <div data-ref="dList"></div>
+          </div>
           </div>
           <div class="dside tile">
             <div class="tth">🆕 Neue Tickets <span class="cnt" data-ref="nwCount">–</span><span style="flex:1"></span><button class="btn sm sec" data-ref="nwReload" title="Jetzt prüfen">↻</button></div>
@@ -1968,6 +2023,11 @@
         <div class="msg" data-ref="nFirm"></div>
         <label class="l lmic" data-ref="nTitleL">Betreff *</label><input type="text" data-ref="nTitle" spellcheck="true" lang="de">
         <label class="l lmic" data-ref="nDescL">Beschreibung</label><textarea data-ref="nDesc" spellcheck="true" lang="de"></textarea>
+        <div class="row">
+          <div class="c s" style="flex-basis:300px"><label class="l">Bearbeiter</label><select data-ref="nUser">
+            <option value="__ME__">👤 Ich</option><option value="__NONE__">∅ Kein Bearbeiter – landet in der Queue</option></select></div>
+          <div class="c s" style="flex-basis:240px"><label class="l">Queue</label><select data-ref="nQueue"><option value="">Standard (wie MultiData)</option></select></div>
+        </div>
         <label class="chk"><input type="checkbox" data-ref="nNoNotify"> Keine Benachrichtigungen (dann gehen zu diesem Ticket keine Mails raus)</label>
         <label class="chk"><input type="checkbox" data-ref="nWithTime"> Direkt Zeit buchen</label>
         <div data-ref="nTimeBox" style="display:none"></div>
@@ -2377,7 +2437,7 @@
     ui.tab = tab;
     panel.querySelectorAll('.hdr .tab, section').forEach(x => x.classList.toggle('active', x.dataset.tab === tab));
     if (tab === 'log') renderLog();
-    if (tab === 'new') { renderRecent(); restoreNewDraft(); }
+    if (tab === 'new') { renderRecent(); restoreNewDraft(); fillNewSelects(); }
     if (tab === 'inbox') renderInbox();
     if (tab === 'drafts') renderDrafts();
     if (tab === 'settings') renderSettings();
@@ -3286,7 +3346,38 @@
   else alStart();
   // Übersicht sichtbar: Liste laden, ungesehene neue Tickets nach kurzer Zeit als gesehen markieren (Hervorhebung bleibt bis zum nächsten Laden)
   let seenTimer = null;
+  // --- Ticket-Updates: Antworten, Kommentare, Änderungen … aus der Inbox (nur Nummer, Betreff, Art), mit ✕ entfernen ---
+  const UPD_LABEL = { reply: '✉ Antwort', comment: '💬 Kommentar', change: '✎ Änderung', assign: '🆕 Zugewiesen', reopen: '🔁 Wieder neu', due: '⏰ Termin', md: '🔔 Nachricht' };
+  function renderUpdates() {
+    const box = $('uList'), since = addDays(todayStr(), -14);
+    const items = Object.values(inboxState().items).filter(i => !i.dismissed && (i.date || i.found || '').slice(0, 10) >= since)
+      .sort((a, b) => String(b.date || b.found).localeCompare(String(a.date || a.found)));
+    $('uCount').textContent = String(items.length);
+    $('uClear').style.display = items.length ? '' : 'none';
+    box.innerHTML = '';
+    for (const i of items.slice(0, 60)) {
+      const r = el('div', { className: 'urow' + (i.read ? '' : ' unread') });
+      r.innerHTML = `<span class="ut ut-${esc(i.type)}">${esc(UPD_LABEL[i.type] || i.type)}</span><a class="ul"><b>${i.sid ? '#' + esc(i.sid) : ''}</b> <span></span></a>
+        <span class="hint" title="${esc(fmtDateTime(i.date || i.found))}">${esc(ago(i.date || i.found))}</span><button type="button" class="ux" title="Entfernen (angeschaut)">✕</button>`;
+      r.querySelector('.ul span').textContent = i.title || '';
+      const a = r.querySelector('.ul');
+      if (i.sid) wbLink(a, ticketRoute(i.sid), () => { setInboxRead([i.key], true); updateBadges(); renderUpdates(); openTicket(i.sid); });
+      else a.addEventListener('click', () => { setInboxRead([i.key], true); updateBadges(); renderUpdates(); });
+      r.querySelector('.ux').addEventListener('click', e => { e.stopPropagation(); dismissInbox([i.key]); updateBadges(); renderUpdates(); });
+      box.appendChild(r);
+    }
+    if (items.length > 60) box.appendChild(el('div', { className: 'hint', textContent: `… und ${items.length - 60} weitere – im Reiter 📥 Inbox.` }));
+    if (!items.length) box.innerHTML = `<div class="hint" style="padding:4px 2px">Keine neuen Updates.${inboxState().last ? '' : ' (Die Inbox wird beim ersten Mal geladen …)'}</div>`;
+  }
+  confirmBtn($('uClear'), 'Wirklich alle?', async () => {
+    const since = addDays(todayStr(), -14);
+    dismissInbox(Object.values(inboxState().items).filter(i => !i.dismissed && (i.date || i.found || '').slice(0, 10) >= since).map(i => i.key));
+    updateBadges(); renderUpdates();
+  });
+  $('uClear').addEventListener('click', e => e.preventDefault()); // Klick im Kopf soll die Kachel nicht zuklappen
+  persistDetails($('uTile'), 'dash.updates', true);
   function dashShow() {
+    renderUpdates();
     if (!dash.applied) { dash.applied = true; loadUsers().catch(() => null).then(dashApplyCfg); }
     if (!dash.rows || Date.now() - dash.at > 60e3) dashLoad(!!dash.rows);
     if (!dash.newRows || Date.now() - dash.newAt > 60e3) newLoad();
@@ -3600,10 +3691,12 @@
     }).catch(() => F.queue.appendChild(el('option', { value: t.ERRQ_ID ?? '', textContent: queueName() })))
       .finally(() => { F.queue.value = orig.queue; F.queue.dataset.ready = '1'; refreshDirty(); });
     // Bearbeiter und Firma: suchen, auswählen, mit „Speichern“ übernehmen
-    pickField(F.user, $('hUserRes', head), userSource([{ value: '__ME__', label: '👤 Mir zuweisen' }]), {
+    // Bearbeiter: suchen, „Mir zuweisen“ oder entfernen (Ticket geht zurück in die Queue)
+    pickField(F.user, $('hUserRes', head), userSource([{ value: '__ME__', label: '👤 Mir zuweisen' }, { value: NONE, label: '∅ Kein Bearbeiter – ohne, zurück in die Queue' }]), {
       label: () => newUser ? userLabel(newUser) : '',
-      onPick: async it => { newUser = it.value === '__ME__' ? await me() : it.value; setTimeout(refreshDirty, 0); },
+      onPick: async it => { newUser = it.value === '__ME__' ? await me() : it.value === NONE ? null : it.value; setTimeout(refreshDirty, 0); },
     });
+    F.user.placeholder = '∅ kein Bearbeiter – Name oder Kürzel …';
     const firmLabel = () => newFirm ? newFirm.MATCH : (t.MATCHCODE || String(t.KND_ID || ''));
     pickField(F.firm, $('hFirmRes', head), async () => {
       const q = F.firm.value.trim();
@@ -3667,7 +3760,7 @@
         if (!title) throw new Error('Betreff darf nicht leer sein.');
         if (title !== orig.title) ch.TITEL = title;
         if (F.status.value !== orig.status) ch.STATUS = F.status.value;
-        if (newUser && newUser !== orig.user) ch.BEARBEITER_USER_ID = newUser;
+        if ((newUser || null) !== orig.user) ch.BEARBEITER_USER_ID = newUser || null; // null = Bearbeiter entfernen
         if (F.prio.value && F.prio.value !== orig.prio) ch.PRIORITY = Number(F.prio.value);
         if (F.queue.dataset.ready && F.queue.value && F.queue.value !== orig.queue) {
           ch.ERRQ_ID = Number(F.queue.value);
@@ -5184,8 +5277,12 @@
       const title = $('nTitle').value.trim(); if (!title) throw new Error('Bitte einen Betreff eingeben.');
       const tv = $('nWithTime').checked ? newForm.read() : null;
       msg('nMsg', 'Lege Ticket an …');
-      const t = await createTicket({ adrRowId: ui.firm.ROW_ID, title, html: textToHtml($('nDesc').value), suppressNotify: $('nNoNotify').checked });
-      let out = `✔ Ticket #${t.SID} angelegt.`;
+      const uSel = $('nUser').value, qSel = $('nQueue').value;
+      store.set('mdqt.newDefaults', { user: uSel, queue: qSel });
+      const t = await createTicket({ adrRowId: ui.firm.ROW_ID, title, html: textToHtml($('nDesc').value), suppressNotify: $('nNoNotify').checked,
+        userId: uSel === '__ME__' ? undefined : uSel === '__NONE__' ? null : uSel, errqId: qSel || null });
+      const qName = t.ERRQ_ID != null ? ((QUEUES || []).find(q => String(q.id) === String(t.ERRQ_ID)) || {}).name : '';
+      let out = `✔ Ticket #${t.SID} angelegt – ${t.BEARBEITER_USER_ID ? 'Bearbeiter ' + userLabel(t.BEARBEITER_USER_ID) : 'ohne Bearbeiter'}${qName ? ', Queue ' + qName : ''}.`;
       drafts.del('new');
       if (tv) { await addComment(t, tv); out += `\n✔ ${tv.minutes} min gebucht${tv.billable ? ' (abrechenbar)' : ''}.`; newForm.reset(); }
       if ($('nClose').checked) { await quickClose(t); out += '\n✔ Per QuickClose geschlossen.'; }
@@ -5293,7 +5390,7 @@
   }
   // Automatisch aktualisieren (auch bei geschlossener Werkbank, für den Zähler)
   async function inboxTick() {
-    try { await refreshInbox(); updateBadges(); if (ui.tab === 'inbox' && panel.classList.contains('open')) renderInbox(); } catch { /* still */ }
+    try { await refreshInbox(); updateBadges(); if (ui.tab === 'inbox' && panel.classList.contains('open')) renderInbox(); if (ui.tab === 'dash') renderUpdates(); } catch { /* still */ }
   }
   updateBadges();
   // Nur EIN Tab ruft die Inbox ab (Web Locks); alle anderen bekommen die Ergebnisse über den gemeinsamen Speicher.
@@ -5322,6 +5419,15 @@
   }
   // Entwurf „Neues Ticket“
   let newDraftTimer;
+  async function fillNewSelects() {
+    const def = store.get('mdqt.newDefaults', {}), us = $('nUser'), qs = $('nQueue');
+    try {
+      const [users, queues] = await Promise.all([loadUsers().catch(() => []), loadQueues().catch(() => [])]);
+      if (us.options.length <= 2) for (const u of users) us.appendChild(el('option', { value: u.id, textContent: `${u.name} (${u.id})` }));
+      if (qs.options.length <= 1) for (const q of queues) qs.appendChild(el('option', { value: String(q.id), textContent: q.name }));
+    } catch { /* Listen später */ }
+    if (!us.dataset.init) { us.dataset.init = '1'; us.value = [...us.options].some(o => o.value === def.user) ? def.user : '__ME__'; qs.value = [...qs.options].some(o => o.value === def.queue) ? def.queue : ''; }
+  }
   function saveNewDraft() {
     clearTimeout(newDraftTimer);
     newDraftTimer = setTimeout(() => {
@@ -6063,7 +6169,7 @@
   bus.on('store', key => {
     if (key === CFG.store.personioResult) { personioResult(store.get(key, null)); return; }
     if ((key === CFG.store.personio || key === CFG.store.personioInfo) && ui.tab === 'times') { renderTimes(); return; }
-    if (key === CFG.store.inbox) { updateBadges(); if (ui.tab === 'inbox') renderInbox(); }
+    if (key === CFG.store.inbox) { updateBadges(); if (ui.tab === 'inbox') renderInbox(); if (ui.tab === 'dash') renderUpdates(); }
     else if (key === CFG.store.drafts) {
       updateBadges(); if (ui.tab === 'drafts') renderDrafts();
       // derselbe Entwurf wurde in einem anderen Tab weitergeschrieben → anbieten zu übernehmen
