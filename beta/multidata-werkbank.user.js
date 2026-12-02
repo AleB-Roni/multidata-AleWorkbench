@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         MultiData Werkbank (Beta)
 // @namespace    https://github.com/lukasebner1998-ship-it/multidata-werkbank
-// @version      1.8.0.29
+// @version      1.8.0.30
 // @description  Ticket-Werkbank für MultiData: Suche, Tickets & Kommentare bearbeiten, Zeiten buchen, Mails senden, Anhänge, Ticket anlegen, QuickClose
 // @author       Lukas Ebner
 // @match        https://csp.synaforce.com/mdweb/*
@@ -1211,6 +1211,7 @@
   // --- Inbox: Benachrichtigungen aus meinen Tickets ---
   // Typen: assign (neu zugewiesen), reply (Kundenantwort), comment (Kommentar von Kolleg:in), reopen (Wieder neu), due (Termin fällig), md (MultiData)
   const INBOX_TYPES = { assign: '🆕 Neu zugewiesen', reply: '✉ Kundenantwort', comment: '💬 Kommentar Kolleg:in', reopen: '🔁 Wieder neu', due: '⏰ Termin fällig', change: '✎ Änderung', md: '🔔 MultiData' };
+  const muteStatuses = () => new Set(String(settings().muteStatus ?? 'ZP').split(/[\s,;]+/).map(x => x.trim().toUpperCase()).filter(Boolean));
   const inboxState = () => ({ items: {}, known: null, last: null, ...store.get(CFG.store.inbox, {}) });
   let inboxBusy = null;
   function refreshInbox() { return inboxBusy ||= doRefreshInbox().finally(() => { inboxBusy = null; }); }
@@ -1259,10 +1260,14 @@
     }
     // 5) Änderungen an meinen offenen Tickets (Status, Felder …), die keine Antwort/kein Kommentar waren und nicht von mir über die Werkbank kamen
     const prevMod = st.mod || {}, own = (() => { try { return JSON.parse(localStorage.getItem(OWN_KEY) || '{}'); } catch { return {}; } })();
+    const mute = muteStatuses();
+    // schon vorhandene Änderungs-Meldungen zu Tickets in einem stummen Status entfernen
+    for (const [k, v] of Object.entries(st.items)) if (v.type === 'change' && bySid[v.sid] && mute.has(String(bySid[v.sid].STATUS || '').toUpperCase())) delete st.items[k];
     const eventSids = new Set(Object.values(st.items).filter(x => (x.found || '') === now).map(x => x.sid));
     for (const t of open) {
       const was = prevMod[t.SID];
       if (firstRun || !was || !t.DATE_MODIFIED || t.DATE_MODIFIED === was || eventSids.has(t.SID)) continue;
+      if (mute.has(String(t.STATUS || '').toUpperCase())) continue; // z. B. ZP: keine Meldung
       const modTs = Date.parse(t.DATE_MODIFIED);
       if (own[t.SID] && Math.abs(modTs - own[t.SID]) < 10 * 60e3) continue; // eigene Änderung
       add('change:' + t.SID + ':' + t.DATE_MODIFIED, { type: 'change', date: t.DATE_MODIFIED, ...base(t), text: `Ticket geändert – Status: ${statusInfo(t.STATUS)[1]}` }, false);
@@ -2140,6 +2145,11 @@
           <button type="button" class="btn sm sec" data-ref="stPosReset">Meldungen an den Standardplatz</button></div>
         <label class="chk" style="display:flex;margin-top:8px"><input type="checkbox" data-ref="stFavBar"> Favorisierte Suchvorlagen (★) als Leiste über der Suche anzeigen</label>
         <div class="hint" style="margin:2px 0 0 22px">Vorlagen favorisieren: in der Suche unter ☆ Vorlagen auf den Stern klicken. Ein Klick in der Leiste wendet die Vorlage an und sucht sofort.</div>
+        </details>
+        <details class="card set" data-set="notify"><summary>Benachrichtigungen</summary>
+        <div class="row"><div class="c s" style="flex-basis:260px"><label class="l" style="margin-top:0">Keine „✎ Änderung“-Meldung bei Status</label>
+          <input type="text" data-ref="stMute" placeholder="z. B. ZP, WS"></div></div>
+        <div class="hint">Status-Kürzel, durch Komma getrennt. Wechselt eines deiner Tickets in so einen Status, erscheint dazu nichts in Inbox und Ticket-Updates. Standard: ZP.</div>
         </details>
         <details class="card set" data-set="phone"><summary>Telefon &amp; Kontakt</summary>
         <div class="hint">Telefonnummern in der Ticket-Kachel „Übersicht &amp; Kontakt“ lassen sich direkt anrufen oder kopieren. Welche Felder angezeigt werden, wählt man dort unter „⚙ Felder“.</div>
@@ -5570,7 +5580,7 @@
   function renderSettings() {
     const st = settings();
     $('stTheme').value = st.theme || 'auto'; $('stStart').value = st.startTab || 'dash';
-    $('stFavBar').checked = st.favBar !== false;
+    $('stFavBar').checked = st.favBar !== false; $('stMute').value = st.muteStatus ?? 'ZP';
     $('stRemTarget').value = st.remTarget || 'work'; $('stRemMin').value = String(st.remMinutes || 15); $('stRemLead').value = String(st.remLead ?? 30);
     $('stAiUrl').value = st.aiUrl || ''; $('stAiPrefill').checked = st.aiPrefill !== false; $('stAiBar').checked = st.aiBar === true; $('stAiOpen').value = aiOpenMode(); $('stAiShort').checked = st.aiShort === true; renderAiTemplates();
     $('stCallMode').value = st.callMode || 'teams'; $('stPhoneCc').value = st.phoneCountry || '';
@@ -5816,6 +5826,10 @@
   $('stDictShow').addEventListener('change', () => { saveSettings({ ...settings(), dictShow: $('stDictShow').checked }); applyDictShow(); });
   $('stPosReset').addEventListener('click', () => { store.set(POS_KEY, {}); applyPos(toastBox, 'toasts'); applyPos(dictBar, 'dict'); applyPos(aiBar, 'ai'); toast('Meldungen stehen wieder am Standardplatz.', 'ok', 3000); });
   $('stStart').addEventListener('change', () => saveSettings({ ...settings(), startTab: $('stStart').value }));
+  $('stMute').addEventListener('change', async () => {
+    saveSettings({ ...settings(), muteStatus: $('stMute').value.trim() });
+    try { await refreshInbox(); updateBadges(); if (ui.tab === 'inbox') renderInbox(); renderUpdates(); } catch { /* still */ }
+  });
   $('stFavBar').addEventListener('change', () => { saveSettings({ ...settings(), favBar: $('stFavBar').checked }); renderFavBar(); });
   $('stTheme').addEventListener('change', () => { saveSettings({ ...settings(), theme: $('stTheme').value }); applyTheme(); });
 
