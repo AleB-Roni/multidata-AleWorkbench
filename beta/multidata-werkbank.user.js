@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         MultiData Werkbank (Beta)
 // @namespace    https://github.com/lukasebner1998-ship-it/multidata-werkbank
-// @version      1.8.0.31
+// @version      1.8.0.32
 // @description  Ticket-Werkbank für MultiData: Suche, Tickets & Kommentare bearbeiten, Zeiten buchen, Mails senden, Anhänge, Ticket anlegen, QuickClose
 // @author       Lukas Ebner
 // @match        https://csp.synaforce.com/mdweb/*
@@ -1681,6 +1681,8 @@
   #mdqt-panel .rmplan{margin-top:6px}
   #mdqt-panel .rmplan summary{font-weight:500;font-size:12px;color:var(--mq-muted2)}
   #mdqt-panel details.dupd>summary .btn{font-weight:600}
+  #mdqt-panel .ufilt{display:flex;align-items:center;gap:10px;margin:0 0 4px;flex-wrap:wrap}
+  #mdqt-panel .urow .umore{font-size:11px;font-weight:600;color:var(--mq-muted2);background:var(--mq-tag);border-radius:999px;padding:0 6px;cursor:help;white-space:nowrap}
   #mdqt-panel .ulist{display:flex;flex-direction:column;max-height:300px;overflow:auto}
   #mdqt-panel .urow{display:flex;align-items:center;gap:8px;padding:5px 4px;border-bottom:1px solid var(--mq-line);font-size:13px;min-width:0}
   #mdqt-panel .urow:last-child{border-bottom:none}
@@ -1901,6 +1903,10 @@
           <details class="tile dupd" data-ref="uTile">
             <summary>🔔 Ticket-Updates <span class="cnt" data-ref="uCount">–</span><span style="flex:1"></span>
               <button type="button" class="btn sm sec" data-ref="uClear" title="Alle angezeigten Updates entfernen">✕ Alle entfernen</button></summary>
+            <div class="ufilt"><div class="dd" data-dd="utypes">
+              <button type="button" class="btn sm sec ddb">Kategorien: <b data-ref="ddUTypes">alle</b> <span class="car">▾</span></button>
+              <div class="ddm"><div class="ddh">Kategorien anzeigen</div><div class="chips list check" data-ref="uTypes"></div></div>
+            </div><span class="hint">je Ticket nur die neueste Änderung</span></div>
             <div data-ref="uList" class="ulist"></div>
           </details>
           <div class="dmain tile">
@@ -3499,30 +3505,57 @@
   let seenTimer = null;
   // --- Ticket-Updates: Antworten, Kommentare, Änderungen … aus der Inbox (nur Nummer, Betreff, Art), mit ✕ entfernen ---
   const UPD_LABEL = { reply: '✉ Antwort', comment: '💬 Kommentar', change: '✎ Änderung', assign: '🆕 Zugewiesen', reopen: '🔁 Wieder neu', due: '⏰ Termin', md: '🔔 Nachricht' };
-  function renderUpdates() {
-    const box = $('uList'), since = addDays(todayStr(), -14);
-    const items = Object.values(inboxState().items).filter(i => !i.dismissed && (i.date || i.found || '').slice(0, 10) >= since)
+  // Kategorien (Typen), die in der Kachel ausgeblendet sind – gespeichert
+  const UPD_HIDE = 'mdqt.updHide';
+  const updHidden = () => new Set(store.get(UPD_HIDE, []));
+  // sichtbare Einträge der letzten 14 Tage, neueste zuerst
+  const updItems = () => {
+    const since = addDays(todayStr(), -14), hide = updHidden();
+    return Object.values(inboxState().items).filter(i => !i.dismissed && !hide.has(i.type) && (i.date || i.found || '').slice(0, 10) >= since)
       .sort((a, b) => String(b.date || b.found).localeCompare(String(a.date || a.found)));
-    $('uCount').textContent = String(items.length);
-    $('uClear').style.display = items.length ? '' : 'none';
+  };
+  function renderUpdTypes() {
+    const box = $('uTypes'), hide = updHidden(); box.innerHTML = '';
+    for (const [k, n] of Object.entries(UPD_LABEL)) {
+      const c = el('button', { type: 'button', className: 'chip' + (hide.has(k) ? '' : ' sel'), textContent: n });
+      c.addEventListener('click', () => { const h = updHidden(); h.has(k) ? h.delete(k) : h.add(k); store.set(UPD_HIDE, [...h]); renderUpdates(); });
+      box.appendChild(c);
+    }
+  }
+  ddSummary('ddUTypes', () => {
+    const all = Object.keys(UPD_LABEL), shown = all.filter(k => !updHidden().has(k));
+    return [shown.length === all.length ? 'alle' : shown.length === 0 ? 'keine' : shown.length === 1 ? UPD_LABEL[shown[0]] : `${shown.length} von ${all.length}`, shown.length !== all.length];
+  }, ['uTypes'])();
+  function renderUpdates() {
+    renderUpdTypes();
+    const box = $('uList'), items = updItems();
+    // je Ticket eine Zeile: die neueste Änderung; ältere stecken in „+N“ und werden mit entfernt bzw. als gelesen markiert
+    const groups = new Map();
+    for (const i of items) { const k = i.sid ? 'sid:' + i.sid : i.key; if (!groups.has(k)) groups.set(k, []); groups.get(k).push(i); }
+    const list = [...groups.values()];
+    $('uCount').textContent = String(list.length);
+    $('uClear').style.display = list.length ? '' : 'none';
     box.innerHTML = '';
-    for (const i of items.slice(0, 60)) {
-      const r = el('div', { className: 'urow' + (i.read ? '' : ' unread') });
+    for (const g of list.slice(0, 60)) {
+      const i = g[0], unread = g.some(x => !x.read);
+      // alle Einträge dieses Tickets (auch ausgeblendete Kategorien) gemeinsam gelesen/entfernt
+      const keys = i.sid ? Object.values(inboxState().items).filter(x => x.sid === i.sid && !x.dismissed).map(x => x.key) : g.map(x => x.key);
+      const r = el('div', { className: 'urow' + (unread ? ' unread' : '') });
       r.innerHTML = `<span class="ut ut-${esc(i.type)}">${esc(UPD_LABEL[i.type] || i.type)}</span><a class="ul"><b>${i.sid ? '#' + esc(i.sid) : ''}</b> <span></span></a>
+        ${g.length > 1 ? `<span class="umore" title="${esc(g.slice(1).map(x => `${fmtDateTime(x.date || x.found)} – ${UPD_LABEL[x.type] || x.type}`).join('\n'))}">+${g.length - 1}</span>` : ''}
         <span class="hint" title="${esc(fmtDateTime(i.date || i.found))}">${esc(ago(i.date || i.found))}</span><button type="button" class="ux" title="Entfernen (angeschaut)">✕</button>`;
       r.querySelector('.ul span').textContent = i.title || '';
       const a = r.querySelector('.ul');
-      if (i.sid) wbLink(a, ticketRoute(i.sid), () => { setInboxRead([i.key], true); updateBadges(); renderUpdates(); openTicket(i.sid); });
-      else a.addEventListener('click', () => { setInboxRead([i.key], true); updateBadges(); renderUpdates(); });
-      r.querySelector('.ux').addEventListener('click', e => { e.stopPropagation(); dismissInbox([i.key]); updateBadges(); renderUpdates(); });
+      if (i.sid) wbLink(a, ticketRoute(i.sid), () => { setInboxRead(keys, true); updateBadges(); renderUpdates(); openTicket(i.sid); });
+      else a.addEventListener('click', () => { setInboxRead(keys, true); updateBadges(); renderUpdates(); });
+      r.querySelector('.ux').addEventListener('click', e => { e.stopPropagation(); dismissInbox(keys); updateBadges(); renderUpdates(); });
       box.appendChild(r);
     }
-    if (items.length > 60) box.appendChild(el('div', { className: 'hint', textContent: `… und ${items.length - 60} weitere – im Reiter 📥 Inbox.` }));
-    if (!items.length) box.innerHTML = `<div class="hint" style="padding:4px 2px">Keine neuen Updates.${inboxState().last ? '' : ' (Die Inbox wird beim ersten Mal geladen …)'}</div>`;
+    if (list.length > 60) box.appendChild(el('div', { className: 'hint', textContent: `… und ${list.length - 60} weitere – im Reiter 📥 Inbox.` }));
+    if (!list.length) box.innerHTML = `<div class="hint" style="padding:4px 2px">Keine neuen Updates${updHidden().size ? ' in den gewählten Kategorien' : ''}.${inboxState().last ? '' : ' (Die Inbox wird beim ersten Mal geladen …)'}</div>`;
   }
   confirmBtn($('uClear'), 'Wirklich alle?', async () => {
-    const since = addDays(todayStr(), -14);
-    dismissInbox(Object.values(inboxState().items).filter(i => !i.dismissed && (i.date || i.found || '').slice(0, 10) >= since).map(i => i.key));
+    dismissInbox(updItems().map(i => i.key));
     updateBadges(); renderUpdates();
   });
   $('uClear').addEventListener('click', e => e.preventDefault()); // Klick im Kopf soll die Kachel nicht zuklappen
