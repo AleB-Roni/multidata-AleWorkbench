@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         MultiData Werkbank (Beta)
 // @namespace    https://github.com/lukasebner1998-ship-it/multidata-werkbank
-// @version      1.8.0.33
+// @version      1.8.0.34
 // @description  Ticket-Werkbank für MultiData: Suche, Tickets & Kommentare bearbeiten, Zeiten buchen, Mails senden, Anhänge, Ticket anlegen, QuickClose
 // @author       Lukas Ebner
 // @match        https://csp.synaforce.com/mdweb/*
@@ -1628,6 +1628,25 @@
   #mdqt-panel .ltoh button:hover{background:rgba(255,255,255,.35)}
   #mdqt-panel .ltor{position:absolute;right:-2px;bottom:-2px;width:20px;height:20px;cursor:nwse-resize;touch-action:none;border-radius:0 0 var(--mq-r-lg) 0;background:linear-gradient(135deg,transparent 50%,var(--mq-accent) 50%)}
   #mdqt-panel .lgrid.ltdrag,#mdqt-panel .lgrid.ltdrag .ltoh{cursor:grabbing;user-select:none}
+  #mdqt-panel .lcols{display:flex;gap:var(--lt-gap,12px);align-items:flex-start;position:relative}
+  #mdqt-panel .lcol{display:flex;flex-direction:column;gap:var(--lt-gap,12px);min-width:0}
+  #mdqt-panel .lcell{position:relative;min-width:0;display:flex;flex-direction:column}
+  #mdqt-panel .lcell>.lt{margin:0 !important;min-width:0;box-sizing:border-box;position:relative;top:auto !important;max-height:none !important;flex:1 1 auto}
+  #mdqt-panel .lcell>.lt.lt-fixed{overflow:auto;min-height:0}
+  #mdqt-panel .lcols:not(.ltedit) .lcell:has(> [style*="display: none"]){display:none}
+  #mdqt-panel .lcols.ltedit .lcol{min-height:160px;padding:4px;border-radius:var(--mq-r-lg);background:var(--mq-accent-soft);outline:1px dashed var(--mq-accent-soft2)}
+  #mdqt-panel .lcols.ltedit .lcell{min-height:64px}
+  #mdqt-panel .lcols.ltedit .lcell>.lt{overflow:hidden}
+  #mdqt-panel .lcell>.lto{position:absolute;inset:0;min-height:0}
+  #mdqt-panel .lcell.lc-drag{opacity:.45}
+  #mdqt-panel .lcell [data-ref=dList],#mdqt-panel .lgrid [data-ref=dList]{overflow-x:auto} /* breite Tabelle scrollt waagrecht statt über den Rand zu ragen */
+  #mdqt-panel .lcins{height:4px;border-radius:2px;background:var(--mq-accent);box-shadow:0 0 0 3px var(--mq-ring);flex:none}
+  #mdqt-panel .ltorh{position:absolute;left:0;right:0;bottom:-3px;height:12px;cursor:ns-resize;touch-action:none;
+    background:linear-gradient(var(--mq-accent),var(--mq-accent)) center/40px 4px no-repeat}
+  #mdqt-panel .lsplit{flex:0 0 10px;align-self:stretch;margin:0 calc(-5px - var(--lt-gap,12px) / 2);cursor:col-resize;touch-action:none;z-index:7;position:relative;
+    background:linear-gradient(var(--mq-accent),var(--mq-accent)) center/4px 48px no-repeat}
+  #mdqt-panel .lsplit:hover{background:linear-gradient(var(--mq-accent),var(--mq-accent)) center/4px 100% no-repeat}
+  #mdqt-panel .lcols.ltdrag,#mdqt-panel .lcols.ltdrag *{cursor:grabbing !important;user-select:none}
   #mdqt-panel .ltbar{position:sticky;top:-12px;z-index:20;display:flex;flex-wrap:wrap;align-items:center;gap:8px 12px;padding:8px 12px;margin:0 0 10px;background:var(--mq-accent-soft);border:1px solid var(--mq-accent-soft2);border-radius:var(--mq-r);font-size:13px}
   #mdqt-panel .ltbar label{display:inline-flex;align-items:center;gap:6px;white-space:nowrap}
   #mdqt-panel .ltbar select{width:auto !important;min-height:28px;padding-top:2px !important;padding-bottom:2px !important}
@@ -1636,6 +1655,11 @@
     #mdqt-panel .lgrid{display:flex;flex-direction:column}
     #mdqt-panel .lgrid>.lt{height:auto !important;min-height:0 !important}
     #mdqt-panel .lgrid .lto{display:none}
+    #mdqt-panel .lcols{flex-direction:column;align-items:stretch}
+    #mdqt-panel .lcol{flex:none !important;height:auto !important}
+    #mdqt-panel .lcell{height:auto !important;flex:none !important}
+    #mdqt-panel .lcell>.lt{height:auto !important}
+    #mdqt-panel .lsplit,#mdqt-panel .lcell>.lto{display:none}
   }
   /* ---------- Ticket-Kopf ---------- */
   #mdqt-panel .body{container:wb / inline-size}
@@ -2676,7 +2700,8 @@
   function ltPages() {
     const sec = p => panel.querySelector(`section[data-tab=${p}]`), tv = () => $('tView');
     return {
-      dash: { anchor: () => sec('dash').querySelector('.dgrid'), tiles: () => [['rem', $('rmTile'), '⏰ Erinnerungen'], ['upd', $('uTile'), '🔔 Ticket-Updates'],
+      dash: { dflt: () => ({ mode: 'cols', ncols: 3, widths: [1, 2.2, 1], gap: 12, columns: [['rem', 'upd'], ['mine'], ['new']], sizes: {} }),
+        anchor: () => sec('dash').querySelector('.dgrid'), tiles: () => [['rem', $('rmTile'), '⏰ Erinnerungen'], ['upd', $('uTile'), '🔔 Ticket-Updates'],
         ['mine', sec('dash').querySelector('.dmain'), '🏠 Meine Tickets'], ['new', sec('dash').querySelector('.dside'), '🆕 Neue Tickets']] },
       inbox: { anchor: () => sec('inbox').querySelector('.lt-anchor'), tiles: () => [['filter', sec('inbox').querySelector('[data-lt=filter]'), '⚙ Filter'], ['list', sec('inbox').querySelector('[data-lt=list]'), '📥 Liste']] },
       search: { anchor: () => sec('search').querySelector('.lt-anchor'), tiles: () => [['filter', sec('search').querySelector('[data-lt=filter]'), '⚙ Filter'], ['results', sec('search').querySelector('[data-lt=results]'), '📋 Ergebnisse']] },
@@ -2687,7 +2712,7 @@
   }
   const LT_NAMES = { dash: 'Übersicht', inbox: 'Inbox', search: 'Suche', ticket: 'Ticket' };
   const ltKey = p => 'mdqt.layout.' + p;
-  const ltGet = p => store.get(ltKey(p), null);
+  const ltGet = p => store.get(ltKey(p), null) || (ltPages()[p] && ltPages()[p].dflt ? ltPages()[p].dflt() : null);
   const ltSet = (p, v) => store.set(ltKey(p), v);
   const ltHit = (a, b) => a.x < b.x + b.w && b.x < a.x + a.w && a.y < b.y + b.h && b.y < a.y + a.h;
   // Überlappungen auflösen: die bewegte Kachel bleibt, andere rutschen nur so weit nach unten wie nötig (sonst bleibt alles, wo es ist)
@@ -2723,19 +2748,22 @@
   }
   function ltRestore(e) {
     if (e.__ltPh) { e.__ltPh.replaceWith(e); e.__ltPh = null; }
+    e.__ltCell = null;
     e.classList.remove('lt', 'lt-fixed'); for (const k of ['gridColumn', 'gridRow', 'height', 'minHeight']) e.style[k] = '';
   }
   function ltApply(p) {
     const def = ltPages()[p]; if (!def) return;
     const anchor = def.anchor(); if (!anchor) return;
     const lay = ltGet(p), list = def.tiles().filter(([, e]) => e);
-    let grid = anchor.previousElementSibling && anchor.previousElementSibling.classList.contains('lgrid') ? anchor.previousElementSibling : null;
+    const prev = anchor.previousElementSibling, host = prev && (prev.classList.contains('lgrid') || prev.classList.contains('lcols')) ? prev : null;
     if (!lay) {
       for (const [, e] of list) ltRestore(e);
-      if (grid) grid.remove();
+      if (host) host.remove();
       anchor.classList.remove('lt-hidden');
       return;
     }
+    if (lay.mode === 'cols') return ltApplyCols(p, anchor, lay, list, host);
+    let grid = host && host.classList.contains('lgrid') ? host : null;
     if (!grid) { grid = el('div', { className: 'lgrid' }); anchor.before(grid); }
     anchor.classList.add('lt-hidden');
     const { cols, gap, rowH: rh } = lay, viewH = ltViewH(), edit = ui.ltEdit === p;
@@ -2764,8 +2792,148 @@
       o.querySelector('[data-a=full]').textContent = full ? '⤡ Zurück' : '⛶ Ganze Seite';
     }
     grid.querySelectorAll(':scope > .lto').forEach(o => { if (!list.some(([id]) => id === o.dataset.for)) o.remove(); });
+    if (host && host !== grid) host.remove(); // vorher Spalten-Layout
     grid.classList.toggle('ltedit', edit);
     if (edit) grid.style.setProperty('--lt-cw', ((grid.clientWidth - (cols - 1) * gap) / cols) + 'px');
+  }
+
+  // --- Spalten-Layout: n Spalten (Breite ziehbar), Kacheln untereinander; Höhe an Inhalt, fest oder „Spalte füllen“ ---
+  function ltColsNorm(lay, list) {
+    const ids = list.map(([id]) => id), n = lay.ncols;
+    let cols = (lay.columns || []).slice(0, n).map(c => (c || []).filter(id => ids.includes(id)));
+    while (cols.length < n) cols.push([]);
+    for (const extra of (lay.columns || []).slice(n)) cols[n - 1].push(...(extra || []).filter(id => ids.includes(id)));
+    const seen = new Set(); cols = cols.map(c => c.filter(id => !seen.has(id) && seen.add(id)));
+    for (const id of ids) if (!seen.has(id)) cols[n - 1].push(id);
+    let w = (lay.widths || []).slice(0, n).map(x => Number(x) > 0 ? Number(x) : 1); while (w.length < n) w.push(1);
+    return { cols, w };
+  }
+  function ltApplyCols(p, anchor, lay, list, host) {
+    const edit = ui.ltEdit === p, n = lay.ncols, viewH = ltViewH(), { cols, w } = ltColsNorm(lay, list), sizes = lay.sizes || {};
+    let box = host && host.classList.contains('lcols') ? host : null;
+    if (!box) { box = el('div', { className: 'lcols' }); anchor.before(box); }
+    anchor.classList.add('lt-hidden');
+    box.style.setProperty('--lt-gap', (lay.gap ?? 12) + 'px');
+    // Spalten anlegen bzw. anpassen (vorhandene Zellen bleiben erhalten → kein Fokusverlust beim Tippen)
+    let colEls = [...box.querySelectorAll(':scope > .lcol')];
+    while (colEls.length < n) { const c = el('div', { className: 'lcol' }); box.appendChild(c); colEls.push(c); }
+    const byId = Object.fromEntries(list.map(([id, e, name]) => [id, { e, name }]));
+    cols.forEach((ids, ci) => {
+      const col = colEls[ci];
+      col.dataset.c = ci; col.style.flex = `${w[ci]} 1 0px`;
+      ids.forEach((id, idx) => {
+        const { e, name } = byId[id];
+        let cell = e.__ltCell;
+        if (!cell) { cell = el('div', { className: 'lcell' }); cell.dataset.for = id; e.__ltCell = cell; }
+        if (e.parentNode !== cell) { if (!e.__ltPh) { e.__ltPh = document.createComment('lt:' + id); e.before(e.__ltPh); } cell.appendChild(e); }
+        if (col.children[idx] !== cell) col.insertBefore(cell, col.children[idx] || null);
+        e.classList.add('lt'); e.dataset.lt = id; for (const k of ['gridColumn', 'gridRow', 'minHeight']) e.style[k] = '';
+        const S = sizes[id] || {}, fill = !!S.fill, fixed = !fill && S.h > 0;
+        cell.style.flex = fill ? '1 1 0px' : ''; cell.style.height = fixed ? S.h + 'px' : ''; cell.style.minHeight = fill ? '120px' : '';
+        e.style.height = fill || fixed ? '100%' : '';
+        e.classList.toggle('lt-fixed', fill || fixed);
+        let o = cell.querySelector(':scope > .lto');
+        if (!edit) { if (o) o.remove(); return; }
+        if (!o) o = ltOverlayCols(p, id, cell);
+        o.querySelector('.ltn').textContent = '✥ ' + name + (e.getClientRects().length ? '' : ' (gerade ausgeblendet)');
+        o.querySelector('.ltsz').textContent = fill ? 'füllt die Spalte' : fixed ? `${S.h} px` : 'Höhe an Inhalt';
+        o.querySelector('[data-a=auto]').textContent = fixed || fill ? '↕ an Inhalt' : '↕ feste Höhe';
+        o.querySelector('[data-a=fill]').textContent = fill ? '⤒ nicht füllen' : '⤓ Spalte füllen';
+      });
+      // Zellen, die nicht mehr in diese Spalte gehören, wandern beim Durchlauf der anderen Spalten mit; leere Reste entfernen
+      [...col.children].forEach(c => { if (c.classList.contains('lcell') && !ids.includes(c.dataset.for) && !c.firstElementChild) c.remove(); });
+      col.style.height = ids.some(id => (sizes[id] || {}).fill) ? viewH + 'px' : '';
+      col.style.display = !edit && !ids.length ? 'none' : ''; // leere Spalte nimmt außerhalb des Bearbeitens keinen Platz weg
+    });
+    colEls.slice(n).forEach(c => c.remove());
+    // Spaltenbreite ziehen (nur im Bearbeiten-Modus)
+    box.querySelectorAll(':scope > .lsplit').forEach(x => x.remove());
+    if (edit) colEls.slice(0, n - 1).forEach((c, i) => { const sp = el('div', { className: 'lsplit', title: 'Ziehen: Spaltenbreite ändern' }); sp.addEventListener('pointerdown', ev => ltSplitDrag(ev, p, i)); c.after(sp); });
+    if (host && host !== box) host.remove(); // vorher Raster-Layout
+    box.classList.toggle('ltedit', edit);
+  }
+  function ltColsMod(p, fn) { const lay = ltGet(p); lay.sizes = lay.sizes || {}; fn(lay); ltSet(p, lay); ltApply(p); }
+  function ltOverlayCols(p, id, cell) {
+    const o = el('div', { className: 'lto' });
+    o.innerHTML = `<div class="ltoh" title="Ziehen: in eine andere Spalte oder an eine andere Stelle verschieben"><span class="ltn"></span><span style="flex:1"></span><span class="ltsz"></span>
+      <button type="button" data-a="auto"></button><button type="button" data-a="fill" title="Kachel nimmt die ganze restliche Höhe der Spalte ein"></button></div>
+      <div class="ltorh" title="Ziehen: Höhe ändern · Doppelklick: Höhe an Inhalt"></div>`;
+    o.querySelector('.ltoh').addEventListener('pointerdown', ev => { if (!ev.target.closest('button')) ltColsMove(ev, p, id); });
+    o.querySelector('.ltorh').addEventListener('pointerdown', ev => ltColsSize(ev, p, id, cell));
+    o.querySelector('.ltorh').addEventListener('dblclick', () => ltColsMod(p, lay => { delete lay.sizes[id]; }));
+    o.querySelector('[data-a=auto]').addEventListener('click', () => ltColsMod(p, lay => {
+      const S = lay.sizes[id] || {};
+      lay.sizes[id] = S.fill || S.h > 0 ? {} : { h: Math.max(80, Math.round(cell.offsetHeight)) };
+    }));
+    o.querySelector('[data-a=fill]').addEventListener('click', () => ltColsMod(p, lay => { const S = lay.sizes[id] || {}; lay.sizes[id] = S.fill ? {} : { fill: true }; }));
+    cell.appendChild(o);
+    return o;
+  }
+  // Kachel in eine Spalte/an eine Stelle ziehen: Linie zeigt, wo sie landet
+  function ltColsMove(ev, p, id) {
+    ev.preventDefault();
+    const anchor = ltPages()[p].anchor(), box = anchor && anchor.previousElementSibling; if (!box) return;
+    const cell = box.querySelector(`.lcell[data-for="${id}"]`), tgt = ev.currentTarget, ind = el('div', { className: 'lcins' });
+    try { tgt.setPointerCapture(ev.pointerId); } catch { /* ältere Browser */ }
+    cell.classList.add('lc-drag'); box.classList.add('ltdrag');
+    let target = null;
+    const move = e => {
+      const cols = [...box.querySelectorAll(':scope > .lcol')];
+      let ci = cols.findIndex(c => { const r = c.getBoundingClientRect(); return e.clientX >= r.left && e.clientX <= r.right; });
+      if (ci < 0) ci = e.clientX < cols[0].getBoundingClientRect().left ? 0 : cols.length - 1;
+      const col = cols[ci], cells = [...col.children].filter(c => c.classList.contains('lcell') && c !== cell);
+      let idx = cells.findIndex(c => { const r = c.getBoundingClientRect(); return e.clientY < r.top + r.height / 2; });
+      if (idx < 0) idx = cells.length;
+      col.insertBefore(ind, cells[idx] || null);
+      target = { ci, before: cells[idx] ? cells[idx].dataset.for : null };
+    };
+    const up = () => {
+      tgt.removeEventListener('pointermove', move); tgt.removeEventListener('pointerup', up); tgt.removeEventListener('pointercancel', up);
+      ind.remove(); cell.classList.remove('lc-drag'); box.classList.remove('ltdrag');
+      if (!target) return;
+      ltColsMod(p, lay => {
+        const { cols } = ltColsNorm(lay, ltPages()[p].tiles().filter(([, e]) => e));
+        for (const c of cols) { const i = c.indexOf(id); if (i >= 0) c.splice(i, 1); }
+        const dest = cols[target.ci], at = target.before ? dest.indexOf(target.before) : -1;
+        at >= 0 ? dest.splice(at, 0, id) : dest.push(id);
+        lay.columns = cols;
+      });
+    };
+    tgt.addEventListener('pointermove', move); tgt.addEventListener('pointerup', up); tgt.addEventListener('pointercancel', up);
+  }
+  // Höhe an der Unterkante ziehen (feste Höhe in px)
+  function ltColsSize(ev, p, id, cell) {
+    ev.preventDefault();
+    const tgt = ev.currentTarget, sy = ev.clientY, h0 = cell.offsetHeight;
+    try { tgt.setPointerCapture(ev.pointerId); } catch { /* ältere Browser */ }
+    let h = h0;
+    const move = e => { h = Math.max(60, Math.round(h0 + e.clientY - sy)); cell.style.flex = ''; cell.style.height = h + 'px'; const t = cell.firstElementChild; if (t) { t.style.height = '100%'; t.classList.add('lt-fixed'); } };
+    const up = () => { tgt.removeEventListener('pointermove', move); tgt.removeEventListener('pointerup', up); tgt.removeEventListener('pointercancel', up); if (h !== h0) ltColsMod(p, lay => { lay.sizes[id] = { h }; }); };
+    tgt.addEventListener('pointermove', move); tgt.addEventListener('pointerup', up); tgt.addEventListener('pointercancel', up);
+  }
+  // Spaltenbreite: Trenner zwischen Spalte i und i+1 ziehen
+  function ltSplitDrag(ev, p, i) {
+    ev.preventDefault();
+    const tgt = ev.currentTarget, box = tgt.parentNode, cols = [...box.querySelectorAll(':scope > .lcol')], a = cols[i], b = cols[i + 1];
+    const lay = ltGet(p), { w } = ltColsNorm(lay, ltPages()[p].tiles().filter(([, e]) => e)), wa = a.offsetWidth, wb = b.offsetWidth, tot = w[i] + w[i + 1], sx = ev.clientX;
+    try { tgt.setPointerCapture(ev.pointerId); } catch { /* ältere Browser */ }
+    box.classList.add('ltdrag');
+    const move = e => {
+      const na = Math.max(160, Math.min(wa + wb - 160, wa + e.clientX - sx));
+      w[i] = +(tot * na / (wa + wb)).toFixed(3); w[i + 1] = +(tot - w[i]).toFixed(3);
+      a.style.flex = `${w[i]} 1 0px`; b.style.flex = `${w[i + 1]} 1 0px`;
+    };
+    const up = () => { tgt.removeEventListener('pointermove', move); tgt.removeEventListener('pointerup', up); tgt.removeEventListener('pointercancel', up); box.classList.remove('ltdrag'); ltColsMod(p, L => { L.widths = w; }); };
+    tgt.addEventListener('pointermove', move); tgt.addEventListener('pointerup', up); tgt.addEventListener('pointercancel', up);
+  }
+  // Art wechseln: Raster ↔ Spalten (Anordnung wird übernommen)
+  function ltToCols(p, n = 3) {
+    const lay = ltGet(p), list = ltPages()[p].tiles().filter(([, e]) => e), cols = Array.from({ length: n }, () => []);
+    if (lay && lay.mode !== 'cols' && lay.tiles) {
+      Object.entries(lay.tiles).sort((a, b) => a[1].y - b[1].y || a[1].x - b[1].x)
+        .forEach(([id, t]) => cols[Math.min(n - 1, Math.floor((t.x + t.w / 2) / lay.cols * n))].push(id));
+    } else list.forEach(([id], i) => cols[Math.min(n - 1, i % n)].push(id));
+    return { mode: 'cols', ncols: n, widths: Array(n).fill(1), gap: (lay && lay.gap) || 12, columns: cols, sizes: {} };
   }
   function ltMod(p, id, fn) {
     const lay = ltGet(p); if (!lay || !lay.tiles[id]) return;
@@ -2828,12 +2996,33 @@
     ui.ltEdit = p;
     const sec = panel.querySelector(`section[data-tab=${p}]`), lay = ltGet(p);
     const bar = el('div', { className: 'ltbar' });
-    bar.innerHTML = `<b>▦ Kacheln anordnen – ${LT_NAMES[p]}</b><span class="hint">Kopf ✥ ziehen = verschieben · Ecke ◢ ziehen = Größe</span><span style="flex:1"></span>
-      <label>Spalten <select data-a="cols">${[4, 6, 8, 12, 16, 24].map(n => `<option value="${n}">${n}</option>`).join('')}</select></label>
-      <label>Raster <select data-a="rowh"><option value="10">fein</option><option value="20">mittel</option><option value="40">grob</option></select></label>
+    const colsMode = lay.mode === 'cols';
+    bar.innerHTML = `<b>▦ Kacheln anordnen – ${LT_NAMES[p]}</b>
+      <label>Art <select data-a="mode"><option value="cols">Spalten</option><option value="grid">Raster frei</option></select></label>
+      <span class="hint">${colsMode ? 'Kopf ✥ ziehen = in Spalte/Stelle verschieben · Unterkante ziehen = Höhe · ┃ zwischen Spalten ziehen = Breite' : 'Kopf ✥ ziehen = verschieben · Ecke ◢ ziehen = Größe'}</span><span style="flex:1"></span>
+      ${colsMode ? `<label>Spalten <select data-a="ncols">${[1, 2, 3, 4].map(n => `<option value="${n}">${n}</option>`).join('')}</select></label>
+        <button type="button" class="btn sm sec" data-a="even" title="Alle Spalten gleich breit">⇔ gleich breit</button>`
+      : `<label>Spalten <select data-a="cols">${[4, 6, 8, 12, 16, 24].map(n => `<option value="${n}">${n}</option>`).join('')}</select></label>
+      <label>Raster <select data-a="rowh"><option value="10">fein</option><option value="20">mittel</option><option value="40">grob</option></select></label>`}
       <label>Abstand <select data-a="gap">${[4, 8, 12, 16, 24].map(n => `<option value="${n}">${n} px</option>`).join('')}</select></label>
       <button type="button" class="btn sm sec" data-a="reset" title="Gespeichertes Layout dieser Seite löschen">↺ Standard</button><button type="button" class="btn sm" data-a="done">✓ Fertig</button>`;
     const S = a => bar.querySelector(`[data-a=${a}]`);
+    S('mode').value = colsMode ? 'cols' : 'grid';
+    S('mode').addEventListener('change', () => {
+      const next = S('mode').value === 'cols' ? ltToCols(p) : (ltApply(p), ltMeasure(p));
+      ltEditEnd(); ltSet(p, next); ltEditStart(p);
+    });
+    if (colsMode) {
+      S('ncols').value = String(lay.ncols); S('gap').value = String(lay.gap ?? 12);
+      S('ncols').addEventListener('change', () => ltColsMod(p, L => {
+        const n = Number(S('ncols').value), { cols, w } = ltColsNorm(L, ltPages()[p].tiles().filter(([, e]) => e));
+        while (cols.length > n) { const last = cols.pop(); cols[n - 1].push(...last); }
+        while (cols.length < n) { cols.push([]); w.push(1); }
+        L.ncols = n; L.columns = cols; L.widths = w.slice(0, n);
+      }));
+      S('even').addEventListener('click', () => ltColsMod(p, L => { L.widths = Array(L.ncols).fill(1); }));
+      S('gap').addEventListener('change', () => ltColsMod(p, L => { L.gap = Number(S('gap').value); }));
+    } else {
     S('cols').value = String(lay.cols); S('rowh').value = String(lay.rowH); S('gap').value = String(lay.gap);
     if (S('rowh').value !== String(lay.rowH)) { S('rowh').appendChild(el('option', { value: String(lay.rowH), textContent: lay.rowH + ' px' })); S('rowh').value = String(lay.rowH); }
     S('cols').addEventListener('change', () => {
@@ -2848,7 +3037,8 @@
     };
     S('rowh').addEventListener('change', () => { const L = ltGet(p); rescaleRows(L, Number(S('rowh').value), L.gap); });
     S('gap').addEventListener('change', () => { const L = ltGet(p); rescaleRows(L, L.rowH, Number(S('gap').value)); });
-    confirmBtn(S('reset'), 'Wirklich?', async () => { ltEditEnd(); ltSet(p, null); ltApply(p); toast(`Layout „${LT_NAMES[p]}“ zurückgesetzt.`, 'ok', 3000); });
+    }
+    confirmBtn(S('reset'), 'Wirklich?', async () => { ltEditEnd(); ltSet(p, null); ltApply(p); toast(`Layout „${LT_NAMES[p]}“ zurückgesetzt${ltPages()[p].dflt ? ' (3 Spalten)' : ''}.`, 'ok', 3000); });
     S('done').addEventListener('click', ltEditEnd);
     sec.prepend(bar);
     $('ltBtn').classList.add('on');
