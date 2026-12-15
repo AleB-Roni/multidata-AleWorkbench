@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         MultiData Werkbank (Beta)
 // @namespace    https://github.com/lukasebner1998-ship-it/multidata-werkbank
-// @version      1.8.0.34
+// @version      1.8.0.35
 // @description  Ticket-Werkbank für MultiData: Suche, Tickets & Kommentare bearbeiten, Zeiten buchen, Mails senden, Anhänge, Ticket anlegen, QuickClose
 // @author       Lukas Ebner
 // @match        https://csp.synaforce.com/mdweb/*
@@ -1591,6 +1591,12 @@
   #mdqt-panel .card .txt{margin-top:6px;overflow-x:auto;contain:content}
   #mdqt-panel .card .txt p,#mdqt-panel .tile .txt p,#mdqt-panel .rte p{margin:2px 0}
   #mdqt-panel .tile>.txt{overflow-x:auto;contain:content}
+  #mdqt-panel .dtools{display:flex;align-items:center;gap:4px;margin:2px 0 6px;flex-wrap:wrap}
+  #mdqt-panel .dtools .btn{min-height:24px;padding:1px 8px;font-variant-numeric:tabular-nums}
+  #mdqt-panel .dtools .btn.on{background:var(--mq-accent-soft);border-color:var(--mq-accent);color:var(--mq-accent-fg)}
+  #mdqt-panel .dtools [data-ref=dFix]{color:var(--mq-warn)}
+  #mdqt-panel .txt.inv{filter:invert(1) hue-rotate(180deg)}
+  #mdqt-panel .txt.inv img,#mdqt-panel .txt.inv video{filter:invert(1) hue-rotate(180deg)}
   #mdqt-panel .tile>.txt.rsz{overflow:auto;resize:vertical;max-height:340px;min-height:60px;padding:6px 8px;border:1px solid var(--mq-line);border-radius:var(--mq-r)}
   #mdqt-panel .grip{cursor:grab;user-select:none;opacity:.6;font-size:14px;line-height:1;padding:0 2px;margin-right:-4px;align-self:center}
   #mdqt-panel .grip:hover{opacity:1}
@@ -2207,6 +2213,7 @@
         <div class="row"><div class="c s" style="flex-basis:260px"><select data-ref="stTheme"><option value="auto">Automatisch (wie Windows/Browser)</option><option value="light">Hell</option><option value="dark">Dunkel</option></select></div></div>
         <div class="tfoot" style="justify-content:flex-start"><span class="hint">Meldungen und Leisten lassen sich am Griff ⠿ verschieben.</span>
           <button type="button" class="btn sm sec" data-ref="stPosReset">Meldungen an den Standardplatz</button></div>
+        <label class="chk" style="display:flex;margin-top:8px"><input type="checkbox" data-ref="stFixC"> Schlecht lesbaren Text in Beschreibung und Mails automatisch anpassen (z. B. weiße Schrift auf weißem Grund)</label>
         <label class="chk" style="display:flex;margin-top:8px"><input type="checkbox" data-ref="stFavBar"> Favorisierte Suchvorlagen (★) als Leiste über der Suche anzeigen</label>
         <div class="hint" style="margin:2px 0 0 22px">Vorlagen favorisieren: in der Suche unter ☆ Vorlagen auf den Stern klicken. Ein Klick in der Leiste wendet die Vorlage an und sucht sofort.</div>
         </details>
@@ -4248,6 +4255,7 @@
         <div class="hrow1">
           <span class="sid">#${t.SID}</span>
           <input type="text" data-ref="hTitle" spellcheck="true" lang="de" title="Betreff (Enter = speichern)">
+          <button class="btn sec" data-ref="hLink" title="Adresse (Link) des Tickets in MultiData kopieren – Umschalt+Klick: „#Nr. Betreff“ + Link">🔗</button>
           <div class="dd r" data-dd="remind" data-ref="hRemind"></div>
           <button class="btn warn" data-ref="hQC" title="Ticket per QuickClose schließen (erzeugt den Abschlusstext)">QuickClose</button>
           <div class="dd r" data-dd="tmore">
@@ -4369,11 +4377,13 @@
       st('Stunden', fmtH(t.SUM_STD)) + st('abrechenbar', fmtH(t.MEMO_SUM_ABRSTD));
     renderContact($('hContact', head), t);
     $('hOpen', head).href = mdTicketUrl(t.SID); // immer neuer Tab (Linksklick: wechseln, Mittelklick: im Hintergrund)
-    $('hShare', head).addEventListener('click', async ev => {
+    const copyLink = (ev, b, label) => (async () => {
       const url = mdShareUrl(t.SID), text = ev.shiftKey ? `#${t.SID} ${t.TITEL || ''}\n${url}` : url;
-      try { await copyText(text); const b = ev.currentTarget || $('hShare', head); b.textContent = '✔ Kopiert'; setTimeout(() => { b.textContent = '🔗 Link kopieren'; }, 1800); msg('tMsg', `✔ In die Zwischenablage kopiert: ${text.replace('\n', ' · ')}`, 'ok'); }
+      try { await copyText(text); b.textContent = '✔' + (label.length > 2 ? ' Kopiert' : ''); setTimeout(() => { b.textContent = label; }, 1800); toast(`Link kopiert: ${text.replace('\n', ' · ')}`, 'ok', 3000); }
       catch (e) { msg('tMsg', '✖ Kopieren nicht möglich: ' + e.message + ' – Link: ' + url, 'err'); }
-    });
+    })();
+    $('hShare', head).addEventListener('click', ev => copyLink(ev, $('hShare', head), '🔗 Link kopieren'));
+    $('hLink', head).addEventListener('click', ev => copyLink(ev, $('hLink', head), '🔗'));
     $('hSave', head).addEventListener('click', ev => busy(ev.target, async () => {
       const done = [];
       try {
@@ -4415,10 +4425,31 @@
     // zwei unabhängige Spalten: links Ticketdaten → Beschreibung, rechts Übersicht → Anhänge (keine Lücken durch unterschiedlich hohe Kacheln)
     const colL = $('tColL', head), colR = $('tColR', head);
     const anl = el('details', { className: 'tile t-desc' });
-    anl.innerHTML = `<summary>📄 Beschreibung</summary><div class="txt"></div>`;
+    anl.innerHTML = `<summary>📄 Beschreibung</summary>
+      <div class="dtools"><span class="hint" data-ref="dFix"></span><span style="flex:1"></span>
+        <button type="button" class="btn sm sec" data-ref="dZoomOut" title="Text kleiner (Strg+Mausrad)">A−</button>
+        <button type="button" class="btn sm sec" data-ref="dZoomVal" title="Zurück auf 100 %">100 %</button>
+        <button type="button" class="btn sm sec" data-ref="dZoomIn" title="Text größer (Strg+Mausrad)">A+</button>
+        <button type="button" class="btn sm sec" data-ref="dInv" title="Farben umkehren (z. B. bei weißer Schrift auf weißem Grund)">◐ Invertieren</button></div>
+      <div class="txt"><div class="dz"></div></div>`;
     persistDetails(anl, 'ticket.anlagetext', true);
-    const dtxt = anl.querySelector('.txt'); dtxt.classList.add('rsz'); resizable(dtxt, 'desc'); // Höhe unten rechts ziehen, innen scrollen
-    const fillAnl = () => { if (anl.dataset.filled) return; anl.dataset.filled = '1'; fillHtml(anl.querySelector('.txt'), t.ANLAGE_NOTIZ, '<span class="hint">– kein Anlagetext –</span>'); };
+    const dtxt = anl.querySelector('.txt'), dz = anl.querySelector('.dz'); dtxt.classList.add('rsz'); resizable(dtxt, 'desc'); // Höhe unten rechts ziehen, innen scrollen
+    // Schriftgröße (Strg+Mausrad oder A−/A+) und Invertieren – beides wird gemerkt
+    const setZoom = z => { z = Math.round(Math.min(3, Math.max(0.5, z)) * 10) / 10; secSet('ticket.descZoom', z); dz.style.zoom = String(z); $('dZoomVal', anl).textContent = Math.round(z * 100) + ' %'; };
+    const zoomNow = () => Number(secGet('ticket.descZoom', 1)) || 1;
+    setZoom(zoomNow());
+    $('dZoomIn', anl).addEventListener('click', () => setZoom(zoomNow() + 0.1));
+    $('dZoomOut', anl).addEventListener('click', () => setZoom(zoomNow() - 0.1));
+    $('dZoomVal', anl).addEventListener('click', () => setZoom(1));
+    dtxt.addEventListener('wheel', e => { if (!e.ctrlKey) return; e.preventDefault(); setZoom(zoomNow() + (e.deltaY < 0 ? 0.1 : -0.1)); }, { passive: false });
+    const setInv = on => { secSet('ticket.descInv', on); dtxt.classList.toggle('inv', on); $('dInv', anl).classList.toggle('on', on); };
+    setInv(secGet('ticket.descInv', false) === true);
+    $('dInv', anl).addEventListener('click', () => setInv(!dtxt.classList.contains('inv')));
+    const fillAnl = () => {
+      if (anl.dataset.filled) return; anl.dataset.filled = '1';
+      fillHtml(dz, t.ANLAGE_NOTIZ, '<span class="hint">– kein Anlagetext –</span>');
+      requestAnimationFrame(() => { const n = fixContrast(dz); $('dFix', anl).textContent = n ? `⚠ ${n} schlecht lesbare Textstelle${n === 1 ? '' : 'n'} angepasst` : ''; });
+    };
     if (anl.open) fillAnl();
     anl.addEventListener('toggle', () => { if (anl.open) fillAnl(); });
     if (t.ANLAGE_NOTIZ && t.EMAIL_TO) {
@@ -4660,6 +4691,29 @@
   }
 
   // HTML-Inhalt anzeigen; sehr große Inhalte (z. B. viele eingebettete Bilder) erst auf Klick
+  // Unlesbaren Text erkennen (z. B. weiße Schrift auf weißem Grund aus Mails) und lesbar färben.
+  // Vergleicht Schrift- und tatsächliche Hintergrundfarbe (Kontrast nach WCAG); unter 1,6 : 1 gilt als nicht erkennbar.
+  const parseRgb = c => { const m = String(c).match(/rgba?\(([^)]+)\)/); if (!m) return null; const v = m[1].split(/[\s,/]+/).filter(Boolean).map(Number); return { r: v[0], g: v[1], b: v[2], a: v[3] ?? 1 }; };
+  const lum = ({ r, g, b }) => { const f = x => { x /= 255; return x <= .03928 ? x / 12.92 : ((x + .055) / 1.055) ** 2.4; }; return .2126 * f(r) + .7152 * f(g) + .0722 * f(b); };
+  const blend = (fg, bg) => ({ r: fg.r * fg.a + bg.r * (1 - fg.a), g: fg.g * fg.a + bg.g * (1 - fg.a), b: fg.b * fg.a + bg.b * (1 - fg.a), a: 1 });
+  function bgOf(n) {
+    for (let e = n; e && e.nodeType === 1; e = e.parentElement) { const c = parseRgb(getComputedStyle(e).backgroundColor); if (c && c.a > .5) return c; }
+    return { r: 255, g: 255, b: 255, a: 1 };
+  }
+  function fixContrast(root) {
+    if (!root || !root.isConnected || settings().fixContrast === false) return 0;
+    let n = 0, seen = 0;
+    const els = root.querySelectorAll('*');
+    for (const e of els) {
+      if (++seen > 4000) break;
+      if (!/\S/.test([...e.childNodes].filter(x => x.nodeType === 3).map(x => x.nodeValue).join(''))) continue;
+      const cs = getComputedStyle(e), fg = parseRgb(cs.color); if (!fg) continue;
+      const bg = bgOf(e), f = blend(fg, bg), l1 = lum(f), l2 = lum(bg), ratio = (Math.max(l1, l2) + .05) / (Math.min(l1, l2) + .05);
+      if (ratio >= 1.6) continue;
+      e.style.setProperty('color', l2 > .4 ? '#1c1917' : '#f5f5f4', 'important'); e.dataset.mdqtFix = '1'; n++;
+    }
+    return n;
+  }
   function fillHtml(box, html, empty = '') {
     html = html || '';
     if (!html) { box.innerHTML = empty; return; }
@@ -4736,7 +4790,7 @@
       <div class="mailinfo" data-ref="cMail" style="display:none"></div>
       <div class="txt"></div>`;
     // Inhalt erst aufbauen, wenn der Kommentar aufgeklappt ist (eingeklappte kosten so fast nichts)
-    card.fill = () => { if (card.dataset.filled) return; card.dataset.filled = '1'; fillHtml(card.querySelector('.txt'), c.NOTIZ); };
+    card.fill = () => { if (card.dataset.filled) return; card.dataset.filled = '1'; const tx = card.querySelector('.txt'); fillHtml(tx, c.NOTIZ); requestAnimationFrame(() => fixContrast(tx)); };
     if (!card.classList.contains('collapsed')) { if (io) io.observe(card); else card.fill(); }
     if (c.EMAIL_TO || c.EMAIL_DATUM || c.MEMO_IA == '1') {
       const mi = $('cMail', card); mi.style.display = '';
@@ -6220,7 +6274,7 @@
   function renderSettings() {
     const st = settings();
     $('stTheme').value = st.theme || 'auto'; $('stStart').value = st.startTab || 'dash';
-    $('stFavBar').checked = st.favBar !== false; $('stMute').value = st.muteStatus ?? 'ZP';
+    $('stFavBar').checked = st.favBar !== false; $('stFixC').checked = st.fixContrast !== false; $('stMute').value = st.muteStatus ?? 'ZP';
     $('stRemTarget').value = st.remTarget || 'work'; $('stRemMin').value = String(st.remMinutes || 15); $('stRemLead').value = String(st.remLead ?? 30);
     $('stAiUrl').value = st.aiUrl || ''; $('stAiPrefill').checked = st.aiPrefill !== false; $('stAiBar').checked = st.aiBar === true; $('stAiOpen').value = aiOpenMode(); $('stAiShort').checked = st.aiShort === true; renderAiTemplates();
     $('stAiEngine').value = ['gemini', 'browser'].includes(st.aiEngine) ? st.aiEngine : 'copilot'; $('stGemKey').value = gemKey(); $('stGemModel').value = st.geminiModel || '';
@@ -6488,6 +6542,7 @@
     saveSettings({ ...settings(), muteStatus: $('stMute').value.trim() });
     try { await refreshInbox(); updateBadges(); if (ui.tab === 'inbox') renderInbox(); renderUpdates(); } catch { /* still */ }
   });
+  $('stFixC').addEventListener('change', () => saveSettings({ ...settings(), fixContrast: $('stFixC').checked }));
   $('stFavBar').addEventListener('change', () => { saveSettings({ ...settings(), favBar: $('stFavBar').checked }); renderFavBar(); });
   $('stTheme').addEventListener('change', () => { saveSettings({ ...settings(), theme: $('stTheme').value }); applyTheme(); });
 
