@@ -64,7 +64,7 @@ Das Skript nutzt die gleiche interne Schnittstelle wie die MultiData-Weboberflä
   - *Inbox:* Typen.
   - *Ticket:* „⋯“ enthält In MultiData öffnen, In neuem Tab, Link kopieren, Child-Tickets und Zusammenführen.
   - *Einstellungen:* Abschnitte sind einklappbar; die Werkbank merkt sich, welche offen sind.
-  - *Buchen:* Die Dauer-Schnellwerte (0,25 h … 4 h) stecken im ▾ am Dauer-Feld. „Abrechenbar“, „Vor Ort“ und „Als Mail senden“ sind Umschalt-Pillen in einer Zeile. Die abrechenbaren Stunden trägt man direkt an der Abrechenbar-Pille ein (leer = wie gebucht).
+  - *Buchen:* Die Dauer-Schnellwerte (0,25 h … 4 h) stecken im ▾ am Dauer-Feld. Mit **− / +** daneben (oder Pfeil runter/hoch im Feld) ändert man die Dauer in 0,25-h-Schritten; krumme Werte rasten auf die nächste Viertelstunde ein. „Abrechenbar“, „Vor Ort“ und „Als Mail senden“ sind Umschalt-Pillen in einer Zeile. Die abrechenbaren Stunden trägt man direkt an der Abrechenbar-Pille ein (leer = wie gebucht).
   - *Texteditor:* Die Tabellen-Befehle (neue Tabelle, Zeile/Spalte einfügen oder löschen) stecken im Menü ⊞ ▾. Format entfernen (✕), Signatur (✍) und die Listen sind Symbolknöpfe mit Tooltip.
 
 - **Zeiten wochenweise:** Beim ersten Öffnen lädt der Zeiten-Tab automatisch die aktuelle Woche (Montag bis heute). Mit **‹** und **›** blättert man eine Woche zurück bzw. vor (Montag–Sonntag; nicht über die laufende Woche hinaus), **Heute** springt zurück zur aktuellen Woche. Über den Feldern steht die Kalenderwoche (z. B. „KW 46“). Eigene Zeiträume gehen weiterhin über von/bis oder das Menü „Zeitraum“.

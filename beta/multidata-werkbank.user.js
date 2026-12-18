@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         MultiData Werkbank (Beta)
 // @namespace    https://github.com/lukasebner1998-ship-it/multidata-werkbank
-// @version      1.8.0.35
+// @version      1.8.0.36
 // @description  Ticket-Werkbank für MultiData: Suche, Tickets & Kommentare bearbeiten, Zeiten buchen, Mails senden, Anhänge, Ticket anlegen, QuickClose
 // @author       Lukas Ebner
 // @match        https://csp.synaforce.com/mdweb/*
@@ -1531,6 +1531,7 @@
   #mdqt-panel .wk .btn:last-child{border-radius:0 var(--mq-r) var(--mq-r) 0;font-size:16px;line-height:1}
   #mdqt-panel .inpdd{display:flex}
   #mdqt-panel .inpdd>input{border-top-right-radius:0 !important;border-bottom-right-radius:0 !important;min-width:0}
+  #mdqt-panel .inpdd .stp{border-radius:0;margin-left:-1px;min-height:30px;min-width:30px;padding:0 8px;box-shadow:none;font-weight:700;font-size:15px;line-height:1}
   #mdqt-panel .inpdd .ddb{border-top-left-radius:0;border-bottom-left-radius:0;margin-left:-1px;min-height:30px;padding:0 9px;box-shadow:none}
   #mdqt-panel .chips.list .chip.mi{font-variant-numeric:tabular-nums}
 
@@ -5766,8 +5767,9 @@
     w.innerHTML = `
       <div class="row">
         <div class="c s" style="flex-basis:150px"><label class="l">Datum</label><input type="date" data-ref="fDate"></div>
-        <div class="c s" style="flex-basis:170px"><label class="l" title="Stunden: 0,25 · 1,5 · 1:10 · Minuten: 20m${allowZero ? ' · 0 = ohne Zeit' : ''}">Dauer (h)</label>
-          <div class="inpdd"><input type="text" data-ref="fDur" placeholder="0,25 · 1:10 · 20m${allowZero ? ' · 0' : ''}">
+        <div class="c s" style="flex-basis:230px"><label class="l" title="Stunden: 0,25 · 1,5 · 1:10 · Minuten: 20m${allowZero ? ' · 0 = ohne Zeit' : ''}">Dauer (h)</label>
+          <div class="inpdd"><input type="text" data-ref="fDur" placeholder="0,25 · 1:10 · 20m${allowZero ? ' · 0' : ''}" title="Pfeil hoch/runter: ± 0,25 h">
+            <button type="button" class="btn sec stp" data-ref="fDurMinus" title="0,25 h weniger (Pfeil runter)">−</button><button type="button" class="btn sec stp" data-ref="fDurPlus" title="0,25 h mehr (Pfeil hoch)">+</button>
             <div class="dd r"><button type="button" class="btn sec ddb" title="Schnellwahl Dauer"><span class="car">▾</span></button>
               <div class="ddm" style="min-width:120px"><div class="chips list" data-ref="fChips"></div></div></div></div></div>
         <div class="c s" style="flex-basis:170px"><label class="l">Kontaktart</label><select data-ref="fKa"></select></div>
@@ -5833,6 +5835,16 @@
       return m;
     };
     $('fDur', w).addEventListener('input', calc);
+    // ± 0,25 h: rastet auf Viertelstunden ein (z. B. 0,4 → + → 0,5 bzw. − → 0,25)
+    const stepDur = dir => {
+      const cur = parseMinutes($('fDur', w).value), m = isNaN(cur) ? 0 : cur, min = allowZero ? 0 : 15;
+      const next = Math.max(min, dir > 0 ? Math.floor(m / 15) * 15 + 15 : Math.ceil(m / 15) * 15 - 15);
+      $('fDur', w).value = fmtH(next / 60).replace(/,00$/, '').replace(/(,\d)0$/, '$1');
+      $('fDur', w).dispatchEvent(new Event('input', { bubbles: true }));
+    };
+    $('fDurPlus', w).addEventListener('click', () => stepDur(1));
+    $('fDurMinus', w).addEventListener('click', () => stepDur(-1));
+    $('fDur', w).addEventListener('keydown', e => { if (e.key === 'ArrowUp' || e.key === 'ArrowDown') { e.preventDefault(); stepDur(e.key === 'ArrowUp' ? 1 : -1); } });
     for (const m of [15, 30, 45, 60, 90, 120, 240]) {
       const hv = String(m / 60).replace('.', ',');
       const c = el('button', { type: 'button', className: 'chip mi', textContent: `${hv} h` });
