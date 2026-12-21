@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         MultiData Werkbank (Beta)
 // @namespace    https://github.com/lukasebner1998-ship-it/multidata-werkbank
-// @version      1.8.0.36
+// @version      1.8.0.37
 // @description  Ticket-Werkbank für MultiData: Suche, Tickets & Kommentare bearbeiten, Zeiten buchen, Mails senden, Anhänge, Ticket anlegen, QuickClose
 // @author       Lukas Ebner
 // @match        https://csp.synaforce.com/mdweb/*
@@ -1213,6 +1213,53 @@
   const INBOX_TYPES = { assign: '🆕 Neu zugewiesen', reply: '✉ Kundenantwort', comment: '💬 Kommentar Kolleg:in', reopen: '🔁 Wieder neu', due: '⏰ Termin fällig', change: '✎ Änderung', md: '🔔 MultiData' };
   const muteStatuses = () => new Set(String(settings().muteStatus ?? 'ZP').split(/[\s,;]+/).map(x => x.trim().toUpperCase()).filter(Boolean));
   const inboxState = () => ({ items: {}, known: null, last: null, ...store.get(CFG.store.inbox, {}) });
+  // --- Ton bei neuen / mir zugewiesenen Tickets (⚙ → Benachrichtigungen) ---
+  // Der Klang wird hier erzeugt (WAV), kein Download. Lautsprecher-Wahl über setSinkId (Chrome/Edge); sonst Standard-Lautsprecher.
+  const SND_KEY = 'mdqt.sndPlayed';
+  const sndCfg = () => { const st = settings(); return { onNew: st.sndNew !== false, onAssign: st.sndAssign !== false, tone: st.sndTone || 'gong', vol: st.sndVol ?? 70, sink: st.sndSink || '' }; };
+  const SND_TONES = { gong: [[660, 0, .55], [880, .16, .75]], ping: [[1320, 0, .35]], dreiklang: [[523, 0, .3], [659, .13, .3], [784, .26, .6]], glocke: [[988, 0, 1.1], [1482, 0, .7]] };
+  function sndWav(tone, vol) {
+    const notes = SND_TONES[tone] || SND_TONES.gong, rate = 22050;
+    const len = Math.ceil(rate * Math.max(...notes.map(([, at, d]) => at + d)) + rate * .05);
+    const buf = new ArrayBuffer(44 + len * 2), v = new DataView(buf);
+    const str = (o, t) => [...t].forEach((c, i) => v.setUint8(o + i, c.charCodeAt(0)));
+    str(0, 'RIFF'); v.setUint32(4, 36 + len * 2, true); str(8, 'WAVEfmt '); v.setUint32(16, 16, true); v.setUint16(20, 1, true); v.setUint16(22, 1, true);
+    v.setUint32(24, rate, true); v.setUint32(28, rate * 2, true); v.setUint16(32, 2, true); v.setUint16(34, 16, true); str(36, 'data'); v.setUint32(40, len * 2, true);
+    const amp = Math.max(0, Math.min(100, vol)) / 100 * .5 / notes.length;
+    for (let i = 0; i < len; i++) {
+      const t = i / rate; let x = 0;
+      for (const [f, at, d] of notes) {
+        const u = t - at; if (u < 0 || u > d) continue;
+        const env = Math.min(1, u / .008) * Math.exp(-u * 4.5 / d); // weicher Anschlag, ausklingen
+        x += env * (Math.sin(2 * Math.PI * f * u) + .25 * Math.sin(4 * Math.PI * f * u));
+      }
+      v.setInt16(44 + i * 2, Math.max(-1, Math.min(1, x * amp)) * 32767, true);
+    }
+    return URL.createObjectURL(new Blob([buf], { type: 'audio/wav' }));
+  }
+  async function sndPlay(cfg = sndCfg()) {
+    const url = sndWav(cfg.tone, cfg.vol), a = new Audio(url);
+    try {
+      if (cfg.sink && typeof a.setSinkId === 'function') { try { await a.setSinkId(cfg.sink); } catch { /* Gerät weg → Standard */ } }
+      await a.play();
+      await new Promise(r => { a.onended = r; setTimeout(r, 3000); });
+    } finally { URL.revokeObjectURL(url); }
+  }
+  // kind: 'new' | 'assign'. Pro Ticket nur EIN Ton, auch über mehrere Tabs (gemeinsamer Speicher).
+  async function sndNotify(kind, sids) {
+    const cfg = sndCfg();
+    if (!(kind === 'new' ? cfg.onNew : cfg.onAssign) || !sids.length) return;
+    const played = store.get(SND_KEY, {}), now = Date.now();
+    for (const k of Object.keys(played)) if (now - played[k] > 864e5) delete played[k];
+    const todo = sids.filter(x => !played[x]);
+    if (!todo.length) return;
+    todo.forEach(x => { played[x] = now; });
+    store.set(SND_KEY, played);
+    try { await sndPlay(cfg); }
+    catch { // Browser lässt Ton erst nach einem Klick auf der Seite zu → ein anderer Tab darf es versuchen
+      const p = store.get(SND_KEY, {}); todo.forEach(x => delete p[x]); store.set(SND_KEY, p);
+    }
+  }
   let inboxBusy = null;
   function refreshInbox() { return inboxBusy ||= doRefreshInbox().finally(() => { inboxBusy = null; }); }
   async function doRefreshInbox() {
@@ -1234,7 +1281,9 @@
     const base = t => ({ sid: t.SID, title: t.TITEL, cust: t.MATCHCODE, kndId: t.KND_ID });
     // 1) Neu zugewiesen: offene Tickets, die beim letzten Abruf noch nicht meine waren
     const known = new Set(st.known || []);
+    const assigned = [];
     for (const t of open) {
+      if (!firstRun && !known.has(t.SID)) assigned.push(t.SID);
       if (firstRun ? (t.ANLAGE_DATUM || '') >= today : !known.has(t.SID))
         add('assign:' + t.SID + ':' + (t.DATE_MODIFIED || ''), { type: 'assign', date: t.DATE_MODIFIED || t.ANLAGE_DATUM, ...base(t), text: `Status: ${statusInfo(t.STATUS)[1]}` }, false);
     }
@@ -1286,6 +1335,7 @@
     for (const [k, v] of Object.entries(st.items)) if ((v.found || '') < cut) delete st.items[k];
     st.last = now;
     store.set(CFG.store.inbox, st);
+    if (assigned.length) sndNotify('assign', assigned);
     return st;
   }
   // Ticket-Updates auf der Übersicht entfernen (in der Inbox bleiben sie als gelesen erhalten)
@@ -2222,6 +2272,16 @@
         <div class="row"><div class="c s" style="flex-basis:260px"><label class="l" style="margin-top:0">Keine „✎ Änderung“-Meldung bei Status</label>
           <input type="text" data-ref="stMute" placeholder="z. B. ZP, WS"></div></div>
         <div class="hint">Status-Kürzel, durch Komma getrennt. Wechselt eines deiner Tickets in so einen Status, erscheint dazu nichts in Inbox und Ticket-Updates. Standard: ZP.</div>
+        <label class="l">🔊 Ton</label>
+        <label class="chk" style="display:flex"><input type="checkbox" data-ref="stSndNew"> Bei neuem Ticket (wie im Widget „Neue Tickets“ gefiltert)</label>
+        <label class="chk" style="display:flex"><input type="checkbox" data-ref="stSndAsg"> Wenn mir ein Ticket zugewiesen wird</label>
+        <div class="row" style="margin-top:4px;align-items:flex-end">
+          <div class="c s" style="flex-basis:140px"><label class="l">Klang</label><select data-ref="stSndTone"><option value="gong">Gong</option><option value="ping">Ping</option><option value="dreiklang">Dreiklang</option><option value="glocke">Glocke</option></select></div>
+          <div class="c s" style="flex-basis:160px"><label class="l">Lautstärke <span class="hint" data-ref="stSndVolTxt"></span></label><input type="range" min="5" max="100" step="5" data-ref="stSndVol" style="width:100%"></div>
+          <div class="c s" style="flex-basis:260px"><label class="l">Lautsprecher</label><select data-ref="stSndSink"><option value="">Standard-Lautsprecher</option></select></div>
+          <div class="c s" style="flex:0 0 auto;display:flex;gap:6px"><button type="button" class="btn sec" data-ref="stSndDev" title="Liste der Lautsprecher mit Namen laden">↻ Geräte</button><button type="button" class="btn sec" data-ref="stSndTest">▶ Test</button></div>
+        </div>
+        <div class="hint" data-ref="stSndHint">Ein Ton pro Ticket, auch bei mehreren offenen Tabs. Neue Tickets werden alle paar Minuten geprüft (Einstellung im Widget), Zuweisungen alle ${CFG.inboxIntervalMin} Minuten. Der Browser spielt Töne erst ab, wenn man einmal auf die MultiData-Seite geklickt hat. Für die Namen der Lautsprecher fragt der Browser einmal nach dem Mikrofon – es wird nichts aufgenommen. Die Lautsprecher-Wahl geht in Chrome und Edge, sonst gilt der Standard-Lautsprecher.</div>
         </details>
         <details class="card set" data-set="phone"><summary>Telefon &amp; Kontakt</summary>
         <div class="hint">Telefonnummern in der Ticket-Kachel „Übersicht &amp; Kontakt“ lassen sich direkt anrufen oder kopieren. Welche Felder angezeigt werden, wählt man dort unter „⚙ Felder“.</div>
@@ -3764,6 +3824,7 @@
       const before = dash.known;
       dash.known = new Set(rows.map(r => r.SID));
       const fresh = before ? rows.filter(r => !before.has(r.SID) && !nwHidden(r)) : [];
+      if (fresh.length) sndNotify('new', fresh.map(r => r.SID));
       if (fresh.length && newCfg().pop !== false && !(ui.tab === 'dash' && panel.classList.contains('open') && !document.hidden))
         toast(fresh.length === 1 ? `🆕 Neues Ticket #${fresh[0].SID} ${fresh[0].TITEL || ''}` : `🆕 ${fresh.length} neue Tickets`, 'ok', 8000);
       dash.newRows = rows; dash.newAt = Date.now();
@@ -6287,6 +6348,7 @@
     const st = settings();
     $('stTheme').value = st.theme || 'auto'; $('stStart').value = st.startTab || 'dash';
     $('stFavBar').checked = st.favBar !== false; $('stFixC').checked = st.fixContrast !== false; $('stMute').value = st.muteStatus ?? 'ZP';
+    { const c = sndCfg(); $('stSndNew').checked = c.onNew; $('stSndAsg').checked = c.onAssign; $('stSndTone').value = c.tone; $('stSndVol').value = String(c.vol); $('stSndVolTxt').textContent = c.vol + ' %'; sndFillSinks(false); }
     $('stRemTarget').value = st.remTarget || 'work'; $('stRemMin').value = String(st.remMinutes || 15); $('stRemLead').value = String(st.remLead ?? 30);
     $('stAiUrl').value = st.aiUrl || ''; $('stAiPrefill').checked = st.aiPrefill !== false; $('stAiBar').checked = st.aiBar === true; $('stAiOpen').value = aiOpenMode(); $('stAiShort').checked = st.aiShort === true; renderAiTemplates();
     $('stAiEngine').value = ['gemini', 'browser'].includes(st.aiEngine) ? st.aiEngine : 'copilot'; $('stGemKey').value = gemKey(); $('stGemModel').value = st.geminiModel || '';
@@ -6554,6 +6616,32 @@
     saveSettings({ ...settings(), muteStatus: $('stMute').value.trim() });
     try { await refreshInbox(); updateBadges(); if (ui.tab === 'inbox') renderInbox(); renderUpdates(); } catch { /* still */ }
   });
+  // Ton
+  async function sndFillSinks(ask) {
+    const sel = $('stSndSink'), want = settings().sndSink || '';
+    if (!('setSinkId' in HTMLMediaElement.prototype) || !navigator.mediaDevices || !navigator.mediaDevices.enumerateDevices) {
+      sel.innerHTML = '<option value="">Standard-Lautsprecher</option>'; sel.disabled = true; sel.title = 'Dieser Browser kann den Lautsprecher nicht wählen.'; $('stSndDev').disabled = true; return;
+    }
+    if (ask) { try { const m = await navigator.mediaDevices.getUserMedia({ audio: true }); m.getTracks().forEach(t => t.stop()); } catch { toast('Ohne Erlaubnis zeigt der Browser keine Lautsprecher-Namen.', 'warn', 6000); } }
+    let devs = [];
+    try { devs = (await navigator.mediaDevices.enumerateDevices()).filter(d => d.kind === 'audiooutput' && d.deviceId && d.deviceId !== 'default'); } catch { /* leer */ }
+    sel.innerHTML = '';
+    sel.appendChild(el('option', { value: '', textContent: 'Standard-Lautsprecher' }));
+    devs.forEach((d, i) => sel.appendChild(el('option', { value: d.deviceId, textContent: d.label || `Lautsprecher ${i + 1}` })));
+    if (want && !devs.some(d => d.deviceId === want)) sel.appendChild(el('option', { value: want, textContent: settings().sndSinkName || 'Gewählter Lautsprecher (gerade nicht verfügbar)' }));
+    sel.value = want;
+  }
+  const sndSave = patch => saveSettings({ ...settings(), ...patch });
+  $('stSndNew').addEventListener('change', () => sndSave({ sndNew: $('stSndNew').checked }));
+  $('stSndAsg').addEventListener('change', () => sndSave({ sndAssign: $('stSndAsg').checked }));
+  $('stSndTone').addEventListener('change', () => { sndSave({ sndTone: $('stSndTone').value }); sndPlay().catch(() => null); });
+  $('stSndVol').addEventListener('input', () => { $('stSndVolTxt').textContent = $('stSndVol').value + ' %'; });
+  $('stSndVol').addEventListener('change', () => { sndSave({ sndVol: Number($('stSndVol').value) }); sndPlay().catch(() => null); });
+  $('stSndSink').addEventListener('change', () => { const o = $('stSndSink').selectedOptions[0]; sndSave({ sndSink: $('stSndSink').value, sndSinkName: $('stSndSink').value ? o.textContent : '' }); sndPlay().catch(() => null); });
+  $('stSndDev').addEventListener('click', ev => busy(ev.target, () => sndFillSinks(true)));
+  $('stSndTest').addEventListener('click', ev => busy(ev.target, async () => {
+    try { await sndPlay(); } catch (e) { toast('Ton konnte nicht abgespielt werden: ' + e.message, 'err', 8000); }
+  }));
   $('stFixC').addEventListener('change', () => saveSettings({ ...settings(), fixContrast: $('stFixC').checked }));
   $('stFavBar').addEventListener('change', () => { saveSettings({ ...settings(), favBar: $('stFavBar').checked }); renderFavBar(); });
   $('stTheme').addEventListener('change', () => { saveSettings({ ...settings(), theme: $('stTheme').value }); applyTheme(); });
