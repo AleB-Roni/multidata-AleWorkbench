@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         MultiData Werkbank (Beta)
 // @namespace    https://github.com/lukasebner1998-ship-it/multidata-werkbank
-// @version      1.8.0.38
+// @version      1.8.0.39
 // @description  Ticket-Werkbank für MultiData: Suche, Tickets & Kommentare bearbeiten, Zeiten buchen, Mails senden, Anhänge, Ticket anlegen, QuickClose
 // @author       Lukas Ebner
 // @match        https://csp.synaforce.com/mdweb/*
@@ -1630,6 +1630,9 @@
   #mdqt-panel .flag{display:inline-block;width:10px;height:10px;border-radius:3px;margin-right:6px;vertical-align:middle}
   #mdqt-panel tr.ghead td{background:var(--mq-soft2);font-weight:700;padding-top:9px;border-bottom-color:var(--mq-border)}
   #mdqt-panel tr.dgh{cursor:default}
+  #mdqt-panel .remk{display:inline-block;margin-left:6px;padding:0 6px;border-radius:999px;font-size:11px;font-weight:600;line-height:17px;white-space:nowrap;vertical-align:1px;
+    background:var(--mq-accent-soft);color:var(--mq-accent-fg);cursor:help}
+  #mdqt-panel .remk.due{background:var(--mq-warn-bg);color:var(--mq-warn);box-shadow:inset 0 0 0 1px var(--mq-warn-bd)}
   #mdqt-panel tr.dgh .dghi{display:flex;align-items:center;gap:8px;justify-content:space-between}
   #mdqt-panel tr.dgh select.dgsort{width:auto;min-height:0;height:24px;padding:0 22px 0 8px;font-size:12px;font-weight:500;color:var(--mq-muted2);background-color:transparent;border-color:transparent;box-shadow:none;cursor:pointer}
   #mdqt-panel tr.dgh select.dgsort:hover,#mdqt-panel tr.dgh select.dgsort:focus{border-color:var(--mq-border2);background-color:var(--mq-input)}
@@ -3657,7 +3660,7 @@
         const [, sn, sc] = statusInfo(r.STATUS);
         const tr = el('tr', { className: 'r' });
         const ttag = r._TOPIC && gb !== 'topic' ? ' ' + topicTag(r._TOPIC) : '';
-        tr.innerHTML = `<td style="white-space:nowrap">${prioHtml(r.PRIORITY)}</td><td class="n">${r.SID}</td><td>${esc(r.TITEL)}${ttag}</td><td>${esc(custName(r))}</td>
+        tr.innerHTML = `<td style="white-space:nowrap">${prioHtml(r.PRIORITY)}</td><td class="n">${r.SID}</td><td>${esc(r.TITEL)}${ttag}${remMark(r.SID)}</td><td>${esc(custName(r))}</td>
           <td><span class="dot" style="background:${sc}"></span>${esc(sn)}</td><td>${fmtDate(r.ANLAGE_DATUM)}</td><td>${esc(r.BEARBEITER_USER_ID || '')}</td>
           <td class="n">${fmtH(r.SUM_STD)}</td><td class="n">${fmtH(r.MEMO_SUM_ABRSTD)}</td>` +
           (bh ? `<td class="n">${fmtH(r._BSTD)}</td><td class="n">${fmtH(r._BABR)}</td>` : '');
@@ -3786,7 +3789,7 @@
       }
       const [, sn, sc] = statusInfo(r.STATUS), tp = topicOf(r.TITEL);
       const tr = el('tr', { className: 'r' });
-      tr.innerHTML = `<td style="white-space:nowrap">${prioHtml(r.PRIORITY)}</td><td class="n">${r.SID}</td><td>${esc(r.TITEL)}${tp ? ' ' + topicTag(tp) : ''}</td>
+      tr.innerHTML = `<td style="white-space:nowrap">${prioHtml(r.PRIORITY)}</td><td class="n">${r.SID}</td><td>${esc(r.TITEL)}${tp ? ' ' + topicTag(tp) : ''}${remMark(r.SID)}</td>
         <td>${esc(String(r.MATCHCODE || '').replace(/^\d+\s*-\s*/, ''))}</td><td style="white-space:nowrap"><span class="dot" style="background:${sc}"></span>${esc(sn)}</td>
         <td>${esc(r.BEARBEITER_USER_ID || '–')}</td><td>${fmtDate(r.ANLAGE_DATUM)}</td><td class="n">${fmtH(r.SUM_STD)}</td>`;
       tr.title = 'Klick: öffnen · Mittelklick oder Strg+Klick: in neuem Tab';
@@ -3898,6 +3901,7 @@
         <div class="nwb"><span class="dot" style="background:${statusInfo(r.STATUS)[2]}"></span><span class="hint">${esc(statusInfo(r.STATUS)[1])}${r.BEARBEITER_USER_ID ? ' · ' + esc(r.BEARBEITER_USER_ID) : ''}</span><span style="flex:1"></span>
           <button type="button" class="btn sm" data-a="take" title="Ticket übernehmen (Bearbeiter = ich)">✋ Nehmen</button></div>`;
       it.querySelector('.nwtt').textContent = r.TITEL || '';
+      { const rm = remMark(r.SID); if (rm) it.querySelector('.nwtt').insertAdjacentHTML('afterend', rm); }
       it.querySelector('.nwc').textContent = String(r.MATCHCODE || '').replace(/^\d+\s*-\s*/, '');
       if (view === 'color') { const q = el('span', { className: 'qtag', textContent: queueInfo(r.ERRQ_ID).name }); it.querySelector('.nwb .hint').before(q); }
       wbLink(it.querySelector('.nwt'), ticketRoute(r.SID), () => { markSeen([r.SID]); openTicket(r.SID); });
@@ -3932,7 +3936,27 @@
     const day = new Date(at).toDateString() === new Date().toDateString() ? '' : new Date(at).toLocaleDateString('de-DE', { weekday: 'short', day: '2-digit', month: '2-digit' }) + ' ';
     return { text: day + hm, rel: m > 0 ? `in ${m < 60 ? m + ' Min.' : Math.round(m / 60) + ' Std.'}` : m === 0 ? 'jetzt' : `seit ${-m < 60 ? -m + ' Min.' : Math.round(-m / 60) + ' Std.'} fällig`, late: m <= 0 };
   };
+  // Zeichen „⏰ 14:30“ an Tickets mit Erinnerung (Meine Tickets, Neue Tickets, Suche); Tooltip mit Zeit und Notiz
+  function remMark(sid) {
+    const list = remAll().filter(x => Number(x.sid) === Number(sid));
+    if (!list.length) return '';
+    const w = remWhen(list[0].at), due = remDue().some(x => Number(x.sid) === Number(sid));
+    const tip = list.map(x => { const v = remWhen(x.at); return `Erinnerung ${v.text} (${v.rel})${x.note ? ' – ' + x.note : ''}`; }).join('\n');
+    return `<span class="remk${due ? ' due' : ''}" title="${esc(tip)}">⏰ ${esc(w.text)}${list.length > 1 ? ' +' + (list.length - 1) : ''}</span>`;
+  }
+  // Listen neu zeichnen, wenn sich Erinnerungen ändern (angelegt, erledigt, fällig geworden)
+  let remSig = '';
+  function remMarksRefresh() {
+    const sig = JSON.stringify(remAll().map(x => [x.sid, x.at])) + '|' + remDue().map(x => x.id).join(',');
+    if (sig === remSig) return;
+    const first = !remSig; remSig = sig;
+    if (first) return;
+    if (dash.rows) dashRender();
+    if (dash.newRows) newRender();
+    if (ui.lastResult && typeof renderResults === 'function') renderResults();
+  }
   function renderReminders() {
+    remMarksRefresh();
     const all = remAll(), due = remDue(), dueIds = new Set(due.map(x => x.id)), plan = all.filter(x => !dueIds.has(x.id));
     $('rmTile').style.display = all.length ? '' : 'none';
     $('rmCount').textContent = due.length ? String(due.length) : '';
@@ -7138,6 +7162,7 @@
   });
   // Gemeinsam gespeicherte Daten wurden in einem anderen Tab geändert
   bus.on('store', key => {
+    if (key === REM_KEY) { renderReminders(); updateDashBadge(); return; }
     if (key === CFG.store.personioResult) { personioResult(store.get(key, null)); return; }
     if ((key === CFG.store.personio || key === CFG.store.personioInfo) && ui.tab === 'times') { renderTimes(); return; }
     if (key === CFG.store.inbox) { updateBadges(); if (ui.tab === 'inbox') renderInbox(); if (ui.tab === 'dash') renderUpdates(); }
