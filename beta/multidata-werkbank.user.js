@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         MultiData Werkbank (Beta)
 // @namespace    https://github.com/lukasebner1998-ship-it/multidata-werkbank
-// @version      1.8.0.37
+// @version      1.8.0.38
 // @description  Ticket-Werkbank für MultiData: Suche, Tickets & Kommentare bearbeiten, Zeiten buchen, Mails senden, Anhänge, Ticket anlegen, QuickClose
 // @author       Lukas Ebner
 // @match        https://csp.synaforce.com/mdweb/*
@@ -1629,6 +1629,10 @@
   #mdqt-panel .dot{display:inline-block;width:8px;height:8px;border-radius:50%;margin-right:6px;vertical-align:middle;flex:none}
   #mdqt-panel .flag{display:inline-block;width:10px;height:10px;border-radius:3px;margin-right:6px;vertical-align:middle}
   #mdqt-panel tr.ghead td{background:var(--mq-soft2);font-weight:700;padding-top:9px;border-bottom-color:var(--mq-border)}
+  #mdqt-panel tr.dgh{cursor:default}
+  #mdqt-panel tr.dgh .dghi{display:flex;align-items:center;gap:8px;justify-content:space-between}
+  #mdqt-panel tr.dgh select.dgsort{width:auto;min-height:0;height:24px;padding:0 22px 0 8px;font-size:12px;font-weight:500;color:var(--mq-muted2);background-color:transparent;border-color:transparent;box-shadow:none;cursor:pointer}
+  #mdqt-panel tr.dgh select.dgsort:hover,#mdqt-panel tr.dgh select.dgsort:focus{border-color:var(--mq-border2);background-color:var(--mq-input)}
   #mdqt-panel tr.gsum td{color:var(--mq-muted);border-bottom:1px solid var(--mq-border2);font-size:12px}
   #mdqt-panel tr.tsum td{border-top:2px solid var(--mq-border2);font-weight:600}
   #mdqt-panel tr.r td.l{padding:0}
@@ -3748,8 +3752,21 @@
     if (!dash.rows) return;
     if (!rows.length) { box.innerHTML = '<div class="hint" style="margin-top:8px">Keine Tickets für diese Filter.</div>'; return; }
     const stIdx = id => { const i = CFG.statuses.findIndex(x => x[0] === id); return i < 0 ? 99 : i; };
-    const group = $('dGroup').checked;
-    rows.sort((a, b) => (group ? stIdx(a.STATUS) - stIdx(b.STATUS) : 0) || (a.PRIORITY ?? 99) - (b.PRIORITY ?? 99) || b.SID - a.SID);
+    const group = $('dGroup').checked, gs = dashCfg().groupSort || {};
+    // Sortierung je Status-Gruppe (z. B. „Neu“ nach Anlagedatum, „In Arbeit“ nach Priorität); ohne Gruppen: Priorität
+    const byPrio = (a, b) => (a.PRIORITY ?? 99) - (b.PRIORITY ?? 99);
+    const txt = (x, y) => String(x || '').localeCompare(String(y || ''), 'de', { numeric: true, sensitivity: 'base' });
+    const DSORTS = {
+      prio: byPrio,
+      new: (a, b) => txt(b.ANLAGE_DATUM, a.ANLAGE_DATUM),
+      old: (a, b) => txt(a.ANLAGE_DATUM, b.ANLAGE_DATUM),
+      mod: (a, b) => txt(b.DATE_MODIFIED, a.DATE_MODIFIED),
+      title: (a, b) => txt(a.TITEL, b.TITEL),
+      cust: (a, b) => txt(String(a.MATCHCODE || '').replace(/^\d+\s*-\s*/, ''), String(b.MATCHCODE || '').replace(/^\d+\s*-\s*/, '')),
+      std: (a, b) => (b.SUM_STD || 0) - (a.SUM_STD || 0),
+    };
+    const sortOf = st => DSORTS[group ? gs[st] : 'prio'] || byPrio;
+    rows.sort((a, b) => (group ? stIdx(a.STATUS) - stIdx(b.STATUS) : 0) || sortOf(a.STATUS)(a, b) || b.SID - a.SID);
     const tbl = el('table', { className: 'dtbl' });
     tbl.innerHTML = '<thead><tr><th>Prio</th><th>ID</th><th>Betreff</th><th>Kunde</th><th>Status</th><th>Bearbeiter</th><th>Angelegt</th><th class="n">Std.</th></tr></thead>';
     const tb = el('tbody'); tbl.appendChild(tb);
@@ -3758,7 +3775,14 @@
       if (group && r.STATUS !== cur) {
         cur = r.STATUS;
         const n = rows.filter(x => x.STATUS === cur).length, [, sn, sc] = statusInfo(cur);
-        const gh = el('tr', { className: 'ghead' }); gh.innerHTML = `<td colspan="8"><span class="dot" style="background:${sc}"></span>${esc(sn)} <span class="gcnt">${n}</span></td>`; tb.appendChild(gh);
+        const gh = el('tr', { className: 'ghead dgh' }); gh.innerHTML = `<td colspan="8"><div class="dghi"><span><span class="dot" style="background:${sc}"></span>${esc(sn)} <span class="gcnt">${n}</span></span></div></td>`;
+        const st = cur, sel = el('select', { className: 'dgsort', title: `„${sn}“ sortieren nach …` });
+        for (const [v, l] of [['prio', '↕ Priorität'], ['new', '↕ Angelegt: neueste zuerst'], ['old', '↕ Angelegt: älteste zuerst'], ['mod', '↕ Zuletzt geändert'], ['title', '↕ Betreff A–Z'], ['cust', '↕ Kunde A–Z'], ['std', '↕ Stunden: meiste zuerst']])
+          sel.appendChild(el('option', { value: v, textContent: l }));
+        sel.value = DSORTS[gs[st]] ? gs[st] : 'prio';
+        sel.addEventListener('change', () => { dashSave({ groupSort: { ...(dashCfg().groupSort || {}), [st]: sel.value } }); dashRender(); });
+        gh.querySelector('.dghi').appendChild(sel);
+        tb.appendChild(gh);
       }
       const [, sn, sc] = statusInfo(r.STATUS), tp = topicOf(r.TITEL);
       const tr = el('tr', { className: 'r' });
