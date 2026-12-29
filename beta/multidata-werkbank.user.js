@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         MultiData Werkbank (Beta)
 // @namespace    https://github.com/lukasebner1998-ship-it/multidata-werkbank
-// @version      1.8.0.39
+// @version      1.8.0.40
 // @description  Ticket-Werkbank für MultiData: Suche, Tickets & Kommentare bearbeiten, Zeiten buchen, Mails senden, Anhänge, Ticket anlegen, QuickClose
 // @author       Lukas Ebner
 // @match        https://csp.synaforce.com/mdweb/*
@@ -920,6 +920,25 @@
     log('Firma geändert', `#${t.SID}: ${t.MATCHCODE} → ${adr.MATCH}`);
     ticketsChanged(t.SID);
   }
+  // Zelle mit „QuickClose“ für Ticketlisten (Übersicht, Suche). Nur bei gesetztem Haken; Schließen erst beim zweiten Klick.
+  function qcCell(r, where) {
+    const td = el('td', { className: 'qcc' });
+    if (r.STATUS === 'Z' || !r.ROW_ID) return td;
+    const b = el('button', { type: 'button', className: 'btn sm warn', textContent: 'QuickClose', title: `#${r.SID} per QuickClose schließen – zum Bestätigen nochmal klicken` });
+    for (const ev of ['mousedown', 'auxclick']) b.addEventListener(ev, e => e.stopPropagation());
+    confirmBtn(b, 'Wirklich schließen?', async () => {
+      const tr = b.closest('tr');
+      try {
+        await quickClose(r);
+        r.STATUS = 'Z';
+        if (tr) tr.classList.add('qcdone');
+        b.replaceWith(el('span', { className: 'hint', textContent: '✔ geschlossen' }));
+        toast(`✔ #${r.SID} „${r.TITEL || ''}“ per QuickClose geschlossen.`, 'ok', 5000);
+      } catch (e) { toast(`✖ QuickClose #${r.SID} (${where}): ${e.message}`, 'err'); }
+    });
+    td.appendChild(b);
+    return td;
+  }
   async function quickClose(t) {
     await exec('MDERRDA', 'IND_TICKET.QuickClose', 'IND_TICKET.QuickClose', { cmdName: 'IND_TICKET.QuickClose' }, { rowIds: [t.ROW_ID] });
     histOwn(t, {}, { k: '_', label: 'QuickClose' });
@@ -1630,6 +1649,10 @@
   #mdqt-panel .flag{display:inline-block;width:10px;height:10px;border-radius:3px;margin-right:6px;vertical-align:middle}
   #mdqt-panel tr.ghead td{background:var(--mq-soft2);font-weight:700;padding-top:9px;border-bottom-color:var(--mq-border)}
   #mdqt-panel tr.dgh{cursor:default}
+  #mdqt-panel td.qcc{width:1%;white-space:nowrap;text-align:right;padding-top:3px;padding-bottom:3px}
+  #mdqt-panel td.qcc .btn{min-height:24px;padding:0 9px;font-size:12px}
+  #mdqt-panel tr.qcdone td{opacity:.55}
+  #mdqt-panel tr.qcdone td.qcc{opacity:1}
   #mdqt-panel .remk{display:inline-block;margin-left:6px;padding:0 6px;border-radius:999px;font-size:11px;font-weight:600;line-height:17px;white-space:nowrap;vertical-align:1px;
     background:var(--mq-accent-soft);color:var(--mq-accent-fg);cursor:help}
   #mdqt-panel .remk.due{background:var(--mq-warn-bg);color:var(--mq-warn);box-shadow:inset 0 0 0 1px var(--mq-warn-bd)}
@@ -2043,6 +2066,7 @@
                   <div class="chips list check" data-ref="dStatus"></div></div>
               </div>
               <label class="chk"><input type="checkbox" data-ref="dGroup"> nach Status gruppieren</label>
+              <label class="chk" title="Zeigt an jedem offenen Ticket einen Knopf „QuickClose“ (zum Schließen zweimal klicken)"><input type="checkbox" data-ref="dQc"> QuickClose-Knöpfe</label>
               <span class="hint" style="flex:1;text-align:right">Filter bleiben gespeichert · aktualisiert sich automatisch</span>
             </div>
             <div class="msg" data-ref="dMsg"></div>
@@ -2153,6 +2177,7 @@
               <div class="hint" style="margin-top:8px">Sortiert wird innerhalb der Gruppen. Spaltenköpfe sind ebenfalls klickbar; Klick auf eine Gruppe klappt sie ein und aus.</div>
             </div>
           </div>
+          <label class="chk" title="Zeigt an jedem offenen Ticket einen Knopf „QuickClose“ (zum Schließen zweimal klicken)"><input type="checkbox" data-ref="sQc"> QuickClose-Knöpfe</label>
         </div>
         <div class="msg" data-ref="sMsg"></div>
         <div data-ref="sResults"></div>
@@ -3589,7 +3614,7 @@
 
   function renderResults() {
     const res = ui.lastResult; if (!res) return;
-    const bh = res.bookedHours;
+    const bh = res.bookedHours, qc = $('sQc').checked;
     const cols = [['PRIORITY', 'Prio'], ['SID', 'ID'], ['TITEL', 'Betreff'], ['MATCHCODE', 'Kunde'], ['STATUS', 'Status'], ['ANLAGE_DATUM', 'Angelegt'],
       ['BEARBEITER_USER_ID', 'Bearbeiter'], ['SUM_STD', 'Std.'], ['MEMO_SUM_ABRSTD', 'abr.']];
     if (bh) cols.push(['_BSTD', 'Std. im Zeitraum'], ['_BABR', 'abr. im Zeitraum']);
@@ -3628,13 +3653,14 @@
       th.addEventListener('click', () => { ui.sort = { key: k, desc: key === k ? !desc : false }; readFilters(); renderResults(); });
       thr.appendChild(th);
     }
+    if (qc) thr.appendChild(el('th'));
     tbl.appendChild(el('thead')).appendChild(thr);
     const tb = el('tbody'); tbl.appendChild(tb);
     const sum = { std: 0, abr: 0, b: 0, ba: 0 };
     const sumRow = (label, s_, n, cls = '') => {
       const tf = el('tr', { className: cls });
       tf.innerHTML = `<td></td><td></td><td><b>${esc(label)} (${n})</b></td><td></td><td></td><td></td><td></td><td class="n"><b>${fmtH(s_.std)}</b></td><td class="n"><b>${fmtH(s_.abr)}</b></td>` +
-        (bh ? `<td class="n"><b>${fmtH(s_.b)}</b></td><td class="n"><b>${fmtH(s_.ba)}</b></td>` : '');
+        (bh ? `<td class="n"><b>${fmtH(s_.b)}</b></td><td class="n"><b>${fmtH(s_.ba)}</b></td>` : '') + (qc ? '<td></td>' : '');
       tb.appendChild(tf);
     };
     // Gruppen vorab bilden (Anzahl und Stunden stehen im Gruppenkopf; eingeklappte Gruppen zeigen nur den Kopf)
@@ -3650,7 +3676,7 @@
       const gid = gb + ':' + g.k, closed = group && ui.collapsedGroups.has(gid);
       if (group) {
         const gh = el('tr', { className: 'ghead' + (closed ? ' closed' : ''), title: 'Klick: Gruppe ein-/ausklappen' });
-        gh.innerHTML = `<td colspan="${cols.length}"><span class="gtog">${closed ? '▸' : '▾'}</span>${G.html(g.k)} <span class="gcnt">${g.rows.length} Ticket(s) · ${fmtH(g.s.std)} h${g.s.abr ? ` · abr. ${fmtH(g.s.abr)}` : ''}</span></td>`;
+        gh.innerHTML = `<td colspan="${cols.length + (qc ? 1 : 0)}"><span class="gtog">${closed ? '▸' : '▾'}</span>${G.html(g.k)} <span class="gcnt">${g.rows.length} Ticket(s) · ${fmtH(g.s.std)} h${g.s.abr ? ` · abr. ${fmtH(g.s.abr)}` : ''}</span></td>`;
         gh.addEventListener('click', () => { closed ? ui.collapsedGroups.delete(gid) : ui.collapsedGroups.add(gid); renderResults(); });
         tb.appendChild(gh);
       }
@@ -3666,6 +3692,7 @@
           (bh ? `<td class="n">${fmtH(r._BSTD)}</td><td class="n">${fmtH(r._BABR)}</td>` : '');
         tr.title = 'Klick: öffnen · Mittelklick oder Strg+Klick: in neuem Tab im Hintergrund';
         wbRow(tr, ticketRoute(r.SID), () => openTicket(r.SID));
+        if (qc) tr.appendChild(qcCell(r, 'Suche'));
         tb.appendChild(tr);
       }
       if (group && !closed && groups.length > 1) sumRow('Summe ' + G.text(g.k), g.s, g.rows.length, 'gsum');
@@ -3673,6 +3700,8 @@
     sumRow('Summe', sum, rows.length, 'tsum');
     const box = $('sResults'); box.innerHTML = ''; box.appendChild(tbl);
   }
+  $('sQc').checked = store.get('mdqt.searchQc', false) === true;
+  $('sQc').addEventListener('change', () => { store.set('mdqt.searchQc', $('sQc').checked); renderResults(); });
   $('sReset').addEventListener('click', () => { ui.activeTpl = null; applyFilterState(defaultFilterState()); readFilters(); renderFavBar(); msg('sMsg', 'Filter zurückgesetzt.'); });
 
   // ================= ÜBERSICHT (Hauptseite) =================
@@ -3715,6 +3744,8 @@
   }, ['dStatus'])();
   $('dGroup').checked = !!dashCfg().group;
   $('dGroup').addEventListener('change', () => { dashSave({ group: $('dGroup').checked }); dashRender(); });
+  $('dQc').checked = !!dashCfg().qc;
+  $('dQc').addEventListener('change', () => { dashSave({ qc: $('dQc').checked }); dashRender(); });
   $('nwEvery').value = String(newCfg().every); $('nwPop').checked = newCfg().pop !== false;
   $('nwEvery').addEventListener('change', () => newSave({ every: Number($('nwEvery').value) }));
   $('nwPop').addEventListener('change', () => newSave({ pop: $('nwPop').checked }));
@@ -3755,7 +3786,7 @@
     if (!dash.rows) return;
     if (!rows.length) { box.innerHTML = '<div class="hint" style="margin-top:8px">Keine Tickets für diese Filter.</div>'; return; }
     const stIdx = id => { const i = CFG.statuses.findIndex(x => x[0] === id); return i < 0 ? 99 : i; };
-    const group = $('dGroup').checked, gs = dashCfg().groupSort || {};
+    const group = $('dGroup').checked, gs = dashCfg().groupSort || {}, qc = $('dQc').checked;
     // Sortierung je Status-Gruppe (z. B. „Neu“ nach Anlagedatum, „In Arbeit“ nach Priorität); ohne Gruppen: Priorität
     const byPrio = (a, b) => (a.PRIORITY ?? 99) - (b.PRIORITY ?? 99);
     const txt = (x, y) => String(x || '').localeCompare(String(y || ''), 'de', { numeric: true, sensitivity: 'base' });
@@ -3771,14 +3802,14 @@
     const sortOf = st => DSORTS[group ? gs[st] : 'prio'] || byPrio;
     rows.sort((a, b) => (group ? stIdx(a.STATUS) - stIdx(b.STATUS) : 0) || sortOf(a.STATUS)(a, b) || b.SID - a.SID);
     const tbl = el('table', { className: 'dtbl' });
-    tbl.innerHTML = '<thead><tr><th>Prio</th><th>ID</th><th>Betreff</th><th>Kunde</th><th>Status</th><th>Bearbeiter</th><th>Angelegt</th><th class="n">Std.</th></tr></thead>';
+    tbl.innerHTML = '<thead><tr><th>Prio</th><th>ID</th><th>Betreff</th><th>Kunde</th><th>Status</th><th>Bearbeiter</th><th>Angelegt</th><th class="n">Std.</th>' + (qc ? '<th></th>' : '') + '</tr></thead>';
     const tb = el('tbody'); tbl.appendChild(tb);
     let cur = null;
     for (const r of rows) {
       if (group && r.STATUS !== cur) {
         cur = r.STATUS;
         const n = rows.filter(x => x.STATUS === cur).length, [, sn, sc] = statusInfo(cur);
-        const gh = el('tr', { className: 'ghead dgh' }); gh.innerHTML = `<td colspan="8"><div class="dghi"><span><span class="dot" style="background:${sc}"></span>${esc(sn)} <span class="gcnt">${n}</span></span></div></td>`;
+        const gh = el('tr', { className: 'ghead dgh' }); gh.innerHTML = `<td colspan="${qc ? 9 : 8}"><div class="dghi"><span><span class="dot" style="background:${sc}"></span>${esc(sn)} <span class="gcnt">${n}</span></span></div></td>`;
         const st = cur, sel = el('select', { className: 'dgsort', title: `„${sn}“ sortieren nach …` });
         for (const [v, l] of [['prio', '↕ Priorität'], ['new', '↕ Angelegt: neueste zuerst'], ['old', '↕ Angelegt: älteste zuerst'], ['mod', '↕ Zuletzt geändert'], ['title', '↕ Betreff A–Z'], ['cust', '↕ Kunde A–Z'], ['std', '↕ Stunden: meiste zuerst']])
           sel.appendChild(el('option', { value: v, textContent: l }));
@@ -3797,6 +3828,7 @@
       // Priorität und Status direkt in der Liste ändern (sofort gespeichert)
       quickSelect(tr.children[0], r, 'PRIORITY', CFG.priorities.map(([id, n, c]) => [String(id), n, c]), String(r.PRIORITY ?? ''), v => Number(v), 'Priorität');
       quickSelect(tr.children[4], r, 'STATUS', CFG.statuses, r.STATUS, v => v, 'Status');
+      if (qc) tr.appendChild(qcCell(r, 'Übersicht'));
       tb.appendChild(tr);
     }
     box.appendChild(tbl);
